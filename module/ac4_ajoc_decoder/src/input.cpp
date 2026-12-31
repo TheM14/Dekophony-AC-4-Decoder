@@ -65,6 +65,12 @@ struct FilePosition : Input::Position {
     Cursor raw, sizes, chunks, table;
     unsigned count = 0, chunk = 0, change = 0, remaining = 0, per_chunk = 0;
     Offset offset = 0;
+
+    // A present cursor always has a nonzero absolute end offset. Bookmarks
+    // keep the byte ranges, never a pointer into another reader's page cache.
+    void bind(demux::Source* src) {
+        for (auto* c : {&raw, &sizes, &chunks, &table}) c->src = c->end ? src : nullptr;
+    }
 };
 class File final : public Input, private FilePosition {
     demux::Source source;
@@ -172,10 +178,13 @@ public:
             open_mp4(Cursor(source));
     }
     std::unique_ptr<Input::Position> tell() const override {
-        return std::make_unique<FilePosition>(static_cast<const FilePosition&>(*this));
+        auto position = std::make_unique<FilePosition>(static_cast<const FilePosition&>(*this));
+        position->bind(nullptr);
+        return position;
     }
     void seek(const Input::Position& position) override {
         static_cast<FilePosition&>(*this) = static_cast<const FilePosition&>(position);
+        bind(&source);
     }
     uint64_t remaining_packets(uint64_t limit, const std::function<bool()>& cancelled) const override {
         if (!raw) return std::min<uint64_t>(limit, count);

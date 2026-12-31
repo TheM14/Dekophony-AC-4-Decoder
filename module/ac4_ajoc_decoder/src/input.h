@@ -5,7 +5,7 @@
 namespace dekophony::ac4::detail {
 class Input {
 public:
-    // A bookmark borrows the paged source. Only the input that created it may use it.
+    // Bookmarks are valid on independent readers of this same file session.
     struct Position {
         virtual ~Position() = default;
     };

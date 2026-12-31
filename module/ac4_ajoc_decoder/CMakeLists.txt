@@ -16,6 +16,7 @@ endif()
 add_library(ac4_ajoc_decoder STATIC
     src/decoder.cpp
     src/input.cpp
+    src/seek_index.cpp
     src/toc.cpp
     src/core/asf.cpp
     src/core/filterbank.cpp
@@ -30,7 +31,8 @@ add_library(ac4_ajoc_decoder STATIC
 target_include_directories(ac4_ajoc_decoder PRIVATE
     "${ac4_eac3_dir}/src"
     "${ac4_rosella_dir}/src")
-target_link_libraries(ac4_ajoc_decoder PRIVATE rosella_binaural_renderer eac3_decoder)
+find_package(Threads REQUIRED)
+target_link_libraries(ac4_ajoc_decoder PRIVATE rosella_binaural_renderer eac3_decoder Threads::Threads)
 dekophony_module(ac4_ajoc_decoder)
 dekophony_shared_module(dekophony_ac4_ajoc ac4_ajoc_decoder src/ac4_api.cpp)
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)

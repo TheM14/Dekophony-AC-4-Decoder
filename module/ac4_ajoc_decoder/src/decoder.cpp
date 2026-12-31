@@ -1,5 +1,5 @@
 #include "dekophony/ac4_ajoc_decoder.h"
-#include "input.h"
+#include "seek_index.h"
 #include "timeline.h"
 
 namespace dekophony::ac4 {
@@ -75,12 +75,7 @@ struct Decoder::State {
     uint64_t limit = 0;
     std::optional<uint64_t> packets;
 
-    struct Entry {
-        std::unique_ptr<detail::Input::Position> position;
-        detail::Restart syntax;
-    };
-    std::vector<Entry> index;
-    int64_t stride = 64;
+    detail::SeekIndex index;
 
     uint64_t count(const Cancel& cancelled = {}) {
         if (!packets) {
@@ -96,37 +91,26 @@ struct Decoder::State {
         const auto stop = std::min(source->end, int64_t(n) * step);
         return std::max<int64_t>(0, stop - source->start);
     }
-    void remember(const detail::Pipeline& p) {
-        if (p.frames != int64_t(index.size()) * stride) return;
-        // Bound the number of syntax snapshots even for long programmes.
-        constexpr size_t capacity = 128;
-        if (index.size() == capacity) {
-            for (size_t i = 1; i < capacity / 2; ++i) index[i] = std::move(index[2 * i]);
-            index.resize(capacity / 2);
-            stride *= 2;
-        }
-        index.push_back({source->tell(), p.restart()});
-    }
     void next(Playback& to) {
         if ((limit && to.statistics.coded_frames >= limit) || !source->read(bytes)) {
             to.finish();
             return;
         }
         to.packet(bytes, source->step);
-        remember(to.pipeline);
+        index.remember(*source, to.pipeline);
     }
     void position(Playback& to, int64_t first, const Cancel& cancelled) {
         auto& p = to.pipeline;
-        const auto slot = std::min<int64_t>(int64_t(index.size()) - 1, first / stride);
-        source->seek(*index[slot].position);
+        const auto entry = index.before(first);
+        source->seek(*entry->position);
         p.options = live.pipeline.options;
         p.clock = live.pipeline.clock;
-        p.resume(index[slot].syntax, slot * stride);
+        p.resume(entry->syntax, entry->frame);
         while (p.frames < first) {
             poll(cancelled);
             require(source->read(bytes), "missing AC-4 packet");
             p.decode(bytes, true);
-            remember(p);
+            index.remember(*source, p);
         }
         for (auto& path : p.paths) path.prime();
         to.timeline.restart(p);
@@ -202,7 +186,7 @@ Status Decoder::open(const DecodeRequest& request) {
     status = s.live.call([&] {
         s.source = detail::open_input(request.path);
         s.limit = request.frame_limit;
-        s.remember(s.live.pipeline);
+        s.index.remember(*s.source, s.live.pipeline);
         s.live.timeline.start = s.source->start;
         s.live.timeline.end = s.source->end;
         require(s.source->read(s.bytes), "empty AC-4 input");
