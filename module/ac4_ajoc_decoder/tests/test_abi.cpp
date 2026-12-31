@@ -1,6 +1,8 @@
 #include "dekophony_ac4_ajoc.h"
+#include <chrono>
 #include <cstdio>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #define CHECK(x)                                                                                      \
@@ -24,6 +26,12 @@ int main(int argc, char** argv) {
     dekophony_object_frame frame{};
     CHECK(dekophony_ac4_ajoc_pull(d, &frame) == DEKOPHONY_ERR_STATE);
     CHECK(dekophony_ac4_ajoc_push(d, nullptr, 1) == DEKOPHONY_ERR_INVALID_ARGUMENT);
+    dekophony_ac4_index_progress index{};
+    CHECK(dekophony_ac4_ajoc_index_progress(nullptr, &index) == DEKOPHONY_ERR_INVALID_ARGUMENT);
+    CHECK(dekophony_ac4_ajoc_index_progress(d, nullptr) == DEKOPHONY_ERR_INVALID_ARGUMENT);
+    CHECK(!dekophony_ac4_ajoc_index_progress(d, &index) && index.state == DEKOPHONY_AC4_INDEX_IDLE);
+    CHECK(dekophony_ac4_ajoc_start_background_index(d) == DEKOPHONY_ERR_STATE);
+    CHECK(!dekophony_ac4_ajoc_cancel_background_index(d));
     uint64_t length = 1;
     CHECK(!dekophony_ac4_ajoc_sample_count(d, &length) && !length);
     CHECK(dekophony_ac4_ajoc_seek(d, 0, nullptr, nullptr) == DEKOPHONY_ERR_STATE);
@@ -40,6 +48,8 @@ int main(int argc, char** argv) {
     CHECK(!dekophony_ac4_ajoc_create(argv[1], 0, &d));
     std::unique_ptr<dekophony_ac4_decoder, decltype(&dekophony_ac4_ajoc_destroy)> owner(
         d, dekophony_ac4_ajoc_destroy);
+    CHECK(!dekophony_ac4_ajoc_start_background_index(d));
+    CHECK(!dekophony_ac4_ajoc_start_background_index(d));
     uint64_t pts = 0;
     uint32_t eof = 0;
     bool updates = false, modes = false;
@@ -58,6 +68,16 @@ int main(int argc, char** argv) {
     }
     CHECK(pts && updates && modes && !frame.pcm_planar);
     CHECK(!dekophony_ac4_ajoc_sample_count(d, &length) && length == pts);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    do {
+        CHECK(!dekophony_ac4_ajoc_index_progress(d, &index));
+        CHECK(index.error == DEKOPHONY_OK && index.indexed_samples <= length);
+        if (index.state == DEKOPHONY_AC4_INDEX_COMPLETE) break;
+        CHECK(index.state == DEKOPHONY_AC4_INDEX_BUILDING && std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (true);
+    CHECK(index.indexed_packets == index.total_packets && index.indexed_samples == length);
+    CHECK(!dekophony_ac4_ajoc_cancel_background_index(d));
     CHECK(!dekophony_ac4_ajoc_seek(d, length - 1, nullptr, nullptr));
     CHECK(!dekophony_ac4_ajoc_checkpoint(d, &point));
     std::unique_ptr<dekophony_ac4_checkpoint, decltype(&dekophony_ac4_ajoc_checkpoint_destroy)> saved(

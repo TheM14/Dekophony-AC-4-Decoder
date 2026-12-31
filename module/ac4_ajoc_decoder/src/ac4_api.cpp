@@ -73,6 +73,27 @@ int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_seek(dekophony_ac4_decoder* decoder, u
         return decoder->impl.seek(sample, [&] { return cancelled(user) != 0; });
     });
 }
+int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_start_background_index(dekophony_ac4_decoder* decoder) {
+    return invoke([&] {
+        return decoder ? decoder->impl.start_background_index() : invalid("missing decoder");
+    });
+}
+int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_cancel_background_index(dekophony_ac4_decoder* decoder) {
+    return invoke([&] {
+        if (!decoder) return invalid("missing decoder");
+        decoder->impl.cancel_background_index();
+        return Status::success();
+    });
+}
+int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_index_progress(const dekophony_ac4_decoder* decoder,
+                                                         dekophony_ac4_index_progress* out) {
+    return invoke([&] {
+        if (!decoder || !out) return invalid("missing decoder or index progress");
+        const auto p = decoder->impl.index_progress();
+        *out = {uint32_t(p.state), int32_t(p.error), p.indexed_packets, p.total_packets, p.indexed_samples};
+        return Status::success();
+    });
+}
 int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_checkpoint(const dekophony_ac4_decoder* decoder,
                                                      dekophony_ac4_checkpoint** out) {
     return invoke([&] {
