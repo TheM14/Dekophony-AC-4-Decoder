@@ -1,6 +1,6 @@
 # AC-4 A-JOC Decoder
 
-[简体中文](README.md) · [Standalone build](#standalone-build) · [Minimal example](#minimal-example) · [Decoder session](#decoder-session-and-call-order) · [Object audio frames](#object-audio-frames) · [Shared library](#shared-library-session) · [Mathematical model](docs/ac4-ajoc-decoder-math.en.md) ([中文](docs/ac4-ajoc-decoder-math.md))
+[简体中文](README.md) · [Standalone build](#standalone-build) · [Minimal example](#minimal-example) · [Decoder session](#decoder-session-and-call-order) · [Random access](#random-access-and-checkpoints) · [Object audio frames](#object-audio-frames) · [Shared library](#shared-library-session) · [Mathematical model](docs/ac4-ajoc-decoder-math.en.md) ([中文](docs/ac4-ajoc-decoder-math.md))
 
 [`dekophony::ac4::Decoder`](include/dekophony/ac4_ajoc_decoder.h) reconstructs [object audio frames](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.en.md) from 48 kHz AC-4 A-JOC Level 3 and Level 4 streams. It accepts files or consecutive packets and returns planar float32 PCM, spatial OAMD and per-object binaural modes. Processing uses double precision. The defaults keep all 64 subbands, use strict all-pass filters and leave peaks unclipped.
 
@@ -59,8 +59,16 @@ dekophony::Status decode_file(const std::string& path,
 ## Decoder session and call order
 
 - **File input** `open` decodes the first packet to determine the layout. Each successful `read` with `eof == false` yields one frame. Read through `eof` to receive the final samples from delay compensation.
-- **Packet input** Call `open_stream`, then pass one `raw_ac4_frame` without the sync header or CRC to each `push_packet`. After every push, call `pull` while `ready()` is true. Call `finish` once and drain the remaining frames. One packet may produce zero, one or several frames. Reopen the session after a decoding error.
-- **Progress** `stats().coded_frames` counts decoded packets and `stats().samples` counts delivered samples. For files, `packet_count()` includes pre-roll and respects `frame_limit`. It uses the MP4 sample table or scans and caches the sync header count on the first query for a raw stream. The query preserves the read position. It returns zero in packet mode or when the total is unknown.
+- **Packet input** Call `open_stream`, then pass one `raw_ac4_frame` without the sync header or CRC to each `push_packet`. After every push, call `pull` while `ready()` is true. Call `finish` once and drain the remaining frames. One packet may produce zero, one or several frames. After a decoding error, restore a checkpoint or reopen the session.
+- **Progress** `stats().coded_frames` is the packet position from the start of the stream. `stats().samples` and `stats().updates` count samples and scene updates delivered since opening or the last successful seek. For files, `packet_count()` includes pre-roll and respects `frame_limit`. It uses the MP4 sample table or scans and caches the sync header count on the first query for a raw stream. The query preserves the read position. It returns zero in packet mode or when the total is unknown.
+
+### Random access and checkpoints
+
+For files, `sample_count()` returns the length in 48 kHz samples after MP4 edits and `frame_limit`. After `seek(sample)`, the next `read` starts at the requested sample with `pts_samples` reset to zero. Add `sample` to obtain the programme position. Seeking to the length selects EOF. In packet mode the length is zero and the host controls positioning.
+
+- **File seeking** Sequential reads and seeks share a bounded index. The first jump into an unindexed region still parses the intervening packets to recover differential parameters, A-SPX phases and OAMD for each group. The decoder warms the filters before the cut and delivers the active scene and binaural modes at the cut. The first samples may differ slightly from continuous decoding. In `seek(sample, cancelled)`, returning `true` from the callback requests `DEKOPHONY_ERR_CANCELLED`. A cancelled or failed seek preserves the previous read position.
+- **Renderer pre-roll** Seek before the target and round the start down to a renderer block boundary. A multiple of 512 samples works for both the current speaker and Rosella backends. After a successful seek, reset the renderer and submit frames from local time zero. Discard pre-roll by counting actual output samples, keeping the remainder of the block that crosses the target.
+- **Exact restore** Declare `Decoder::CheckpointPtr point` and call `checkpoint(point)` to save filter state, the timeline and pending frames. Call `restore(point)` repeatedly within the same open session. In packet mode drain pending frames first, then submit the next packet at index `stats().coded_frames`. The caller owns the checkpoint. External renderer state is separate.
 
 ### Supported input
 
@@ -92,6 +100,8 @@ The shared scene uses the first applicable program trim and stores up to 16 per-
 ## Shared library session
 
 The standalone install places the matching C headers in `build/stage-module/include/`. The [C API](include/dekophony_ac4_ajoc.h) of `dekophony_ac4_ajoc` uses decoder ABI 1. Pass a file path to `dekophony_ac4_ajoc_create` for `read`, or `NULL` for `push`, `ready`, `pull` and `finish`. Release the session with `destroy`. `dekophony_ac4_ajoc_last_error` reports the error and stage for the current thread.
+
+Use `dekophony_ac4_ajoc_sample_count` and `dekophony_ac4_ajoc_seek` for files. The cancellation callback may be `NULL`. A nonzero return requests cancellation. For either input mode, save state with `dekophony_ac4_ajoc_checkpoint`, restore it with `dekophony_ac4_ajoc_restore` and release the handle with `dekophony_ac4_ajoc_checkpoint_destroy`.
 
 The [object frame ABI (Chinese)](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio-abi.md) is versioned independently. Check `dekophony_object_frame.abi_version` on every frame. Explicit binaural commands require v2. Other frames may use v1. Read `binaural_mode` only on v2 records with `has_binaural_mode` set. Otherwise keep the previous mode. Data borrowed from `read` or `pull` remains valid until the next `read`, `pull` or `destroy`.
 

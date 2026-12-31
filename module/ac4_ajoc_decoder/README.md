@@ -1,6 +1,6 @@
 # AC-4 A-JOC Decoder
 
-[English](README.en.md) · [独立构建](#独立构建) · [最小调用示例](#最小调用示例) · [解码会话](#解码会话与调用顺序) · [对象音频帧](#对象音频帧) · [共享库 C 接口](#动态库会话) · [数学模型](docs/ac4-ajoc-decoder-math.md)（[EN](docs/ac4-ajoc-decoder-math.en.md)）
+[English](README.en.md) · [独立构建](#独立构建) · [最小调用示例](#最小调用示例) · [解码会话](#解码会话与调用顺序) · [随机访问](#随机访问与状态恢复) · [对象音频帧](#对象音频帧) · [共享库 C 接口](#动态库会话) · [数学模型](docs/ac4-ajoc-decoder-math.md)（[EN](docs/ac4-ajoc-decoder-math.en.md)）
 
 [`dekophony::ac4::Decoder`](include/dekophony/ac4_ajoc_decoder.h) 从 48 kHz AC-4 A-JOC Level 3 / Level 4 码流重建[对象音频帧](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.md)。输入可以是文件或连续的编码包。输出为平面 float32 PCM、空间 OAMD 和逐对象双耳模式。内部使用双精度，默认保留全部 64 个子带，使用严格全通滤波器，输出不限幅。
 
@@ -59,8 +59,16 @@ dekophony::Status decode_file(const std::string& path,
 ## 解码会话与调用顺序
 
 - **文件输入**　`open` 解码首包以确定布局。循环调用 `read`，成功且 `eof == false` 时取得一帧。一直读到 `eof`，以收齐延迟补偿产生的尾部采样。
-- **逐包输入**　调用 `open_stream` 后，每次 `push_packet` 提交一个去掉同步头和 CRC 的 `raw_ac4_frame`。每包之后在 `ready()` 为真时反复 `pull`。最后调用一次 `finish`，再取尽余帧。一次提交可能产生零帧、一帧或多帧。解码出错后重新打开会话。
-- **进度**　`stats().coded_frames` 统计已解码包数，`stats().samples` 统计已交付采样数。文件的 `packet_count()` 包含预卷并受 `frame_limit` 限制。MP4 使用样本表，裸流首次查询时扫描并缓存同步头计数。查询不改变读取位置。逐包模式或总数未知时返回 0。
+- **逐包输入**　调用 `open_stream` 后，每次 `push_packet` 提交一个去掉同步头和 CRC 的 `raw_ac4_frame`。每包之后在 `ready()` 为真时反复 `pull`。最后调用一次 `finish`，再取尽余帧。一次提交可能产生零帧、一帧或多帧。解码出错后可以恢复已有检查点或重新打开会话。
+- **进度**　`stats().coded_frames` 是从流首算起的包位置。`stats().samples` 和 `stats().updates` 从打开或最近一次成功定位开始统计已交付的采样和场景更新。文件的 `packet_count()` 包含预卷并受 `frame_limit` 限制。MP4 使用样本表，裸流首次查询时扫描并缓存同步头计数。查询不改变读取位置。逐包模式或总数未知时返回 0。
+
+### 随机访问与状态恢复
+
+文件的 `sample_count()` 返回应用 MP4 编辑窗口和 `frame_limit` 后的 48 kHz 采样数。调用 `seek(sample)` 后，下一次 `read` 从目标采样开始，`pts_samples` 从 0 重新计时。加上 `sample` 即为节目位置。定位到总长度时直接读到 EOF。逐包输入的长度为 0，定位由宿主管理。
+
+- **文件定位**　顺序读取和定位共用有数量上限的索引。第一次远跳仍需解析尚未索引的包，恢复各组的差分参数、A-SPX 相位和 OAMD。解码器在目标前预热滤波器，并在切点交付已生效的场景与双耳模式。起始波形可能与从头解码有微小差异。`seek(sample, cancelled)` 在回调返回 `true` 时返回 `DEKOPHONY_ERR_CANCELLED`。取消或定位失败时原读取位置保持不变。
+- **渲染预卷**　播放器应在目标之前定位，按后端的处理块向下对齐起点。当前扬声器和 Rosella 后端可共用 512 采样点的对齐方式。定位成功后重置渲染器，从局部时间 0 开始送帧，按实际输出采样数丢弃预卷，保留跨过目标的块中剩余的采样。
+- **精确恢复**　用 `Decoder::CheckpointPtr point` 接收 `checkpoint(point)` 保存的滤波器、时间轴和待取帧。`restore(point)` 可在同一次打开期间反复恢复。逐包输入恢复后先取走待取帧，从 `stats().coded_frames` 指示的下一个包继续提交。检查点由调用方持有，保存时不包含外部渲染器的状态。
 
 ### 输入范围
 
@@ -92,6 +100,8 @@ dekophony::Status decode_file(const std::string& path,
 ## 动态库会话
 
 独立安装后，配套 C 头文件位于 `build/stage-module/include/`。共享库 `dekophony_ac4_ajoc` 的 [C 接口](include/dekophony_ac4_ajoc.h) 使用解码器 ABI 1。`dekophony_ac4_ajoc_create` 传入文件路径时用 `read`，传入 `NULL` 时用 `push`、`ready`、`pull` 和 `finish`。调用结束用 `destroy` 释放会话。`dekophony_ac4_ajoc_last_error` 返回当前线程的错误信息和阶段。
+
+文件长度和定位分别使用 `dekophony_ac4_ajoc_sample_count`、`dekophony_ac4_ajoc_seek`。取消回调可传 `NULL`，返回非零值表示取消。两种输入都可用 `dekophony_ac4_ajoc_checkpoint` 保存状态，使用 `dekophony_ac4_ajoc_restore` 恢复，最后用 `dekophony_ac4_ajoc_checkpoint_destroy` 释放句柄。
 
 [对象帧 ABI](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio-abi.md) 单独版本化。每次按 `dekophony_object_frame.abi_version` 读取，显式双耳命令使用 v2，其他帧可使用 v1。仅当帧为 v2 且 `has_binaural_mode` 置位时读取 `binaural_mode`，其余情况沿用前值。`read` 和 `pull` 借出的数据在下次 `read`、`pull` 或 `destroy` 前有效。
 
