@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <thread>
 
 using namespace dekophony::ac4;
 using namespace dekophony::ac4::detail;
@@ -249,6 +250,85 @@ void check_shared_subbands() {
         require(silence.size() == 1 && silence[0] == Reals(clock.length), "leakage between groups");
     }
 }
+IndexProgress wait_for_index(Decoder& decoder, uint64_t minimum = UINT64_MAX) {
+    using namespace std::chrono;
+    auto deadline = steady_clock::now() + seconds(15);
+    for (;;) {
+        auto p = decoder.index_progress();
+        if (p.state != IndexState::Building && p.state != IndexState::Cancelling) return p;
+        if (p.indexed_packets >= minimum) return p;
+        require(steady_clock::now() < deadline, "index worker stalled");
+        std::this_thread::sleep_for(milliseconds(1));
+    }
+}
+void check_background(const DecodeRequest& request, uint64_t packets) {
+    Decoder decoder;
+    require(!decoder.start_background_index().ok(), "index before open");
+    check(decoder.open_stream());
+    require(!decoder.start_background_index().ok(), "packet mode indexed");
+    check(decoder.open(request));
+    auto progress = decoder.index_progress();
+    require(progress.state == IndexState::Idle && !progress.total_packets, "eager raw scan");
+    Decoder::CheckpointPtr initial;
+    check(decoder.checkpoint(initial));
+
+    // A seek has priority even when a worker is started during its callback.
+    auto status = decoder.seek(0, [&] {
+        check(decoder.start_background_index());
+        check(decoder.start_background_index());
+        require(decoder.index_progress().state == IndexState::Building, "worker unavailable");
+        decoder.cancel_background_index();
+        return true;
+    });
+    require(status.code() == DEKOPHONY_ERR_CANCELLED &&
+                wait_for_index(decoder).state == IndexState::Cancelled,
+            "independent seek and index cancellation");
+    check(decoder.start_background_index());
+    progress = wait_for_index(decoder, 256);
+    require(progress.indexed_packets >= 256 && progress.indexed_samples == progress.indexed_packets * 2048 &&
+                decoder.stats().coded_frames == 1 && !decoder.stats().samples && !decoder.ready(),
+            "background scan touched playback");
+    decoder.cancel_background_index();
+    auto partial = wait_for_index(decoder);
+    require((partial.state == IndexState::Cancelled || partial.state == IndexState::Complete) &&
+                partial.indexed_packets >= progress.indexed_packets && decoder.packet_count() == packets,
+            "published index was discarded");
+    int polls = 0;
+    check(decoder.seek(partial.indexed_samples - 1, [&] { return ++polls > 200; }));
+    dekophony::audio::ObjectAudioFrame frame;
+    bool eof = false;
+    check(decoder.read(frame, eof));
+    require(!eof && !frame.pts_samples && frame.frame_samples == 1 && frame.metadata &&
+                frame.metadata->has_trim && frame.metadata->objects[0].blocks[0].render.qx == 32767,
+            "partial seek lost scene or timing");
+
+    check(decoder.start_background_index());
+    check(decoder.seek((packets - 60) * 2048 + 137));
+    check(decoder.restore(initial));
+    check(decoder.read(frame, eof));
+    require(!eof && !frame.pts_samples && frame.metadata &&
+                frame.metadata->blocks[0].block_offset_samples == 1601,
+            "foreground resume lost the file cursor");
+    progress = wait_for_index(decoder);
+    require(progress.state == IndexState::Complete && progress.error == DEKOPHONY_OK &&
+                progress.total_packets == packets && progress.indexed_packets == packets,
+            "incomplete background index");
+    check(decoder.start_background_index());
+    require(decoder.index_progress().state == IndexState::Complete, "completed index restarted");
+
+    auto prefix = request;
+    prefix.frame_limit = 3;
+    check(decoder.open(prefix));
+    check(decoder.start_background_index());
+    progress = wait_for_index(decoder);
+    require(progress.state == IndexState::Complete && progress.indexed_packets == 3 &&
+                progress.total_packets == 3 && decoder.sample_count() == 6144,
+            "worker ignored frame limit");
+    check(decoder.open(request));
+    check(decoder.start_background_index());
+    decoder.close();
+    require(decoder.index_progress().state == IndexState::Idle, "worker survived close");
+}
 void check_seek() {
     constexpr int packets = 8300;
     constexpr uint64_t samples = packets * 2048;
@@ -275,6 +355,7 @@ void check_seek() {
     DecodeRequest request;
     request.path = file.name;
     request.options.target_level = -31;
+    check_background(request, packets);
     check(decoder.open(request));
     require(decoder.sample_count() == samples, "wrong raw duration");
     int calls = 0;
@@ -313,6 +394,24 @@ void check_seek() {
     require(!eof && frame.frame_samples == 1, "frame limit trim");
     check(decoder.read(frame, eof));
     require(eof, "read beyond frame limit");
+    decoder.close();
+
+    // A corrupt suffix is reported by the worker without poisoning the
+    // current cursor. Normal reads before that packet must still succeed.
+    {
+        std::ofstream out(file.name, std::ios::binary | std::ios::app);
+        out.write("\xac\x40\x00\x10", 4);
+        require(bool(out), "cannot append truncated test packet");
+    }
+    request.frame_limit = 0;
+    check(decoder.open(request));
+    check(decoder.start_background_index());
+    auto failure = wait_for_index(decoder);
+    require(failure.state == IndexState::Failed && failure.error != DEKOPHONY_OK &&
+                failure.indexed_packets > 0 && !decoder.stats().samples,
+            "missing background error");
+    check(decoder.read(frame, eof));
+    require(!eof && frame.valid() && !frame.pts_samples, "worker failure stopped playback");
 }
 void check_checkpoints() {
     Decoder decoder;

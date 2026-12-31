@@ -35,6 +35,14 @@ struct Statistics {
     int64_t metadata_origin = 0;
     bool lfe = false;
 };
+enum class IndexState { Idle, Building, Cancelling, Cancelled, Complete, Failed };
+struct IndexProgress {
+    IndexState state = IndexState::Idle;
+    uint64_t indexed_packets = 0;
+    uint64_t total_packets = 0;  // Zero until known. Polling never scans the file.
+    uint64_t indexed_samples = 0;  // Covered prefix of the edited 48 kHz presentation.
+    dekophony_error error = DEKOPHONY_OK;
+};
 class Decoder {
 public:
     Decoder();
@@ -47,6 +55,11 @@ public:
     uint64_t packet_count() const;
     // Presentation length at 48 kHz after MP4 edits and frame_limit. Zero if unknown.
     uint64_t sample_count() const;
+    // Optional file-only worker. These three calls may overlap playback
+    // and seek. Serialize open, close and destruction with all API calls.
+    Status start_background_index();
+    void cancel_background_index();  // Non-blocking. Published entries survive.
+    IndexProgress index_progress() const;
     // Seek on the edited file timeline. The next read starts at local PTS
     // zero. Seeking to sample_count() selects EOF. Returning true from
     // cancelled aborts the seek without changing playback.

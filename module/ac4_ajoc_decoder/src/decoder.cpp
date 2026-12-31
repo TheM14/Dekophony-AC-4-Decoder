@@ -73,20 +73,22 @@ struct Decoder::State {
     std::unique_ptr<detail::Input> source;
     std::vector<uint8_t> bytes;
     uint64_t limit = 0;
-    std::optional<uint64_t> packets;
-
+    // The worker reads only the immutable file layout and format. Destroy
+    // the index first so the worker is joined before releasing the source.
+    detail::Clock clock;
+    Options options;
     detail::SeekIndex index;
 
     uint64_t count(const Cancel& cancelled = {}) {
-        if (!packets) {
-            const auto decoded = live.statistics.coded_frames;
-            const uint64_t left = limit ? limit - decoded : UINT64_MAX;
-            packets = decoded + source->remaining_packets(left, cancelled);
-        }
-        return *packets;
+        if (const auto total = index.total()) return total;
+        const auto decoded = live.statistics.coded_frames;
+        const uint64_t left = limit ? limit - decoded : UINT64_MAX;
+        const auto total = decoded + source->remaining_packets(left, cancelled);
+        index.set_total(total);
+        return total;
     }
     uint64_t length(uint64_t n) const {
-        const auto step = live.pipeline.clock.sample(live.pipeline.clock.length);
+        const auto step = clock.sample(clock.length);
         if (n > uint64_t(INT64_MAX / step)) return 0;
         const auto stop = std::min(source->end, int64_t(n) * step);
         return std::max<int64_t>(0, stop - source->start);
@@ -103,8 +105,8 @@ struct Decoder::State {
         auto& p = to.pipeline;
         const auto entry = index.before(first);
         source->seek(*entry->position);
-        p.options = live.pipeline.options;
-        p.clock = live.pipeline.clock;
+        p.options = options;
+        p.clock = clock;
         p.resume(entry->syntax, entry->frame);
         while (p.frames < first) {
             poll(cancelled);
@@ -117,21 +119,22 @@ struct Decoder::State {
     }
     void seek(Playback& to, uint64_t sample, const Cancel& cancelled) {
         poll(cancelled);
-        const auto size = length(count(cancelled));
+        const auto packets = count(cancelled);
+        const auto size = length(packets);
         require(size && sample <= size, "sample outside presentation", DEKOPHONY_ERR_INVALID_ARGUMENT);
         const int64_t start = source->start + int64_t(sample);
         if (sample == size) {
-            to.pipeline.options = live.pipeline.options;
-            to.pipeline.clock = live.pipeline.clock;
+            to.pipeline.options = options;
+            to.pipeline.clock = clock;
             to.statistics = live.statistics;
             to.statistics.samples = to.statistics.updates = 0;
-            to.statistics.coded_frames = *packets;
-            to.pipeline.frames = int64_t(*packets);
+            to.statistics.coded_frames = packets;
+            to.pipeline.frames = int64_t(packets);
             to.statistics.metadata_origin = live.pipeline.clock.sample(live.pipeline.origin()) - start;
             to.finished = true;
             return;
         }
-        const auto step = live.pipeline.clock.sample(live.pipeline.clock.length);
+        const auto step = clock.sample(clock.length);
         // Warm the transform, decorrelation filters and OAMD ramps in private.
         const auto warm = (48000 + step - 1) / step;
         auto first = std::max<int64_t>(0, start / step - warm);
@@ -191,6 +194,9 @@ Status Decoder::open(const DecodeRequest& request) {
         s.live.timeline.end = s.source->end;
         require(s.source->read(s.bytes), "empty AC-4 input");
         s.live.packet(s.bytes, s.source->step);
+        s.clock = s.live.pipeline.clock;
+        s.options = request.options;
+        if (s.source->step) s.count();
     });
     if (!status.ok()) close();
     return status;
@@ -198,6 +204,8 @@ Status Decoder::open(const DecodeRequest& request) {
 uint64_t Decoder::packet_count() const {
     if (!state_ || !state_->source) return 0;
     auto& s = *state_;
+    if (const auto total = s.index.total()) return total;
+    detail::SeekIndex::Foreground priority(s.index);
     try {
         return s.count();
     } catch (const Status&) {
@@ -208,9 +216,24 @@ uint64_t Decoder::packet_count() const {
 uint64_t Decoder::sample_count() const {
     return state_ && state_->source ? state_->length(packet_count()) : 0;
 }
+Status Decoder::start_background_index() {
+    if (!state_ || !state_->source) return closed();
+    auto& s = *state_;
+    return s.index.start(*s.source, s.options, s.clock, s.limit);
+}
+void Decoder::cancel_background_index() {
+    if (state_) state_->index.cancel();
+}
+IndexProgress Decoder::index_progress() const {
+    if (!state_ || !state_->source) return {};
+    auto progress = state_->index.progress();
+    progress.indexed_samples = state_->length(progress.indexed_packets);
+    return progress;
+}
 Status Decoder::seek(uint64_t sample, const Cancel& cancelled) {
     if (!state_ || !state_->source || state_->live.failed) return closed();
     auto& s = *state_;
+    detail::SeekIndex::Foreground priority(s.index);
     Playback candidate;
     std::unique_ptr<detail::Input::Position> saved;
     auto status = candidate.call([&] {
@@ -227,6 +250,7 @@ Status Decoder::read(audio::ObjectAudioFrame& frame, bool& eof) {
     eof = false;
     if (!state_ || !state_->source || state_->live.failed) return closed();
     auto& live = state_->live;
+    detail::SeekIndex::Foreground priority(state_->index);
     return live.call([&] {
         while (!live.finished && live.timeline.output.empty()) state_->next(live);
         if (live.timeline.output.empty())

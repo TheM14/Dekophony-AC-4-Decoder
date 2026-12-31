@@ -11,6 +11,7 @@ public:
     };
     virtual std::unique_ptr<Position> tell() const = 0;
     virtual void seek(const Position& position) = 0;
+    virtual std::unique_ptr<Input> fork(const Position& position) const = 0;
     virtual ~Input() = default;
     virtual uint64_t remaining_packets(uint64_t limit, const std::function<bool()>& cancelled) const = 0;
     virtual bool read(std::vector<uint8_t>& packet) = 0;

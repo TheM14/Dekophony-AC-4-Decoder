@@ -1,5 +1,6 @@
 #include "input.h"
 #include "demux_internal.h"
+#include "foundation/fs_utf8.h"
 
 namespace dekophony::ac4::detail {
 namespace {
@@ -72,7 +73,14 @@ struct FilePosition : Input::Position {
         for (auto* c : {&raw, &sizes, &chunks, &table}) c->src = c->end ? src : nullptr;
     }
 };
+namespace fs = std::filesystem;
+fs::file_time_type modified(const std::string& path) {
+    std::error_code error;
+    return fs::last_write_time(fs_utf8::to_path(path), error);
+}
 class File final : public Input, private FilePosition {
+    const std::string path;
+    const fs::file_time_type stamp;
     demux::Source source;
     unsigned fixed = 0, description = 0;
     bool wide = false;
@@ -169,13 +177,35 @@ class File final : public Input, private FilePosition {
     }
 
 public:
-    explicit File(const std::string& path) : source(path) {
+    explicit File(const std::string& name)
+        : path(fs_utf8::from_path(fs::absolute(fs_utf8::to_path(name)))),
+          stamp(modified(path)),
+          source(path) {
         Cursor c(source);
         auto word = c.u16();
         if (word == 0xac40 || word == 0xac41)
             raw = Cursor(source);
         else
             open_mp4(Cursor(source));
+    }
+    // Only immutable layout fields come from the live reader. The worker
+    // opens its own file handle and starts from a published bookmark.
+    File(const File& file, const Input::Position& position)
+        : Input(file),
+          path(file.path),
+          stamp(file.stamp),
+          source(path),
+          fixed(file.fixed),
+          description(file.description),
+          wide(file.wide),
+          media(file.media) {
+        require(source.length == file.source.length && stamp != fs::file_time_type::min() &&
+                    modified(path) == stamp,
+                "AC-4 input changed since open", DEKOPHONY_ERR_IO);
+        seek(position);
+    }
+    std::unique_ptr<Input> fork(const Input::Position& position) const override {
+        return std::make_unique<File>(*this, position);
     }
     std::unique_ptr<Input::Position> tell() const override {
         auto position = std::make_unique<FilePosition>(static_cast<const FilePosition&>(*this));
