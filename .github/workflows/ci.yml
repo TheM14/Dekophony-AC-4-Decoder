@@ -1,0 +1,213 @@
+name: AC-4 A-JOC CI
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows
+          - os: ubuntu-latest
+            label: linux
+            image: ubuntu:22.04
+          - os: macos-latest
+            label: macos
+            macos_target: '13.3'
+
+    steps:
+      - name: Install Linux build tools
+        if: matrix.label == 'linux'
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake git
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Trust the mounted checkouts for CMake's Git checks
+        if: matrix.label == 'linux'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/third_party/dekophony"
+
+      - name: Read the product version and verify release tags
+        id: version
+        shell: bash
+        run: |
+          header=include/dekophony_ac4_version.h
+          if [[ ! -f "$header" ]]; then
+            if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+              echo "Missing release version header: $header" >&2
+              exit 1
+            fi
+            echo "tag=dev" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(sed -n 's/^#define DEKOPHONY_AC4_VERSION_STRING *"\([^"]*\)".*/\1/p' "$header")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid product version in $header" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected v$version, got $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Configure
+        run: cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DDEKOPHONY_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build/native --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build/native -C Release --output-on-failure --no-tests=error
+
+      - name: Stage
+        run: cmake --install build/native --config Release --prefix build/stage
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p build/package/lib
+          cp -r build/stage/bin/. build/package/
+          cp -r build/stage/lib/. build/package/lib/
+          cp build/stage/LICENSE build/stage/THIRD_PARTY_NOTICES.md build/package/
+          cp -r build/stage/licenses build/package/
+          test ! -e build/package/include
+
+      - name: Verify the packaged CLI and decoder with the matching headers
+        shell: bash
+        run: |
+          cmake -S tests/package -B build/package-test -DCMAKE_BUILD_TYPE=Release \
+            "-DPACKAGE_DIR:PATH=$GITHUB_WORKSPACE/build/package" \
+            "-DPACKAGE_INCLUDE_DIR:PATH=$GITHUB_WORKSPACE/build/stage/include"
+          cmake --build build/package-test --config Release --parallel
+          ctest --test-dir build/package-test -C Release --output-on-failure --no-tests=error
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dekophony-ac4_${{ steps.version.outputs.tag }}_${{ matrix.label }}
+          path: build/package/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+
+    steps:
+      - name: Check out the tagged changelogs
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Collect platform packages from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: dekophony-ac4_${{ github.ref_name }}_*
+          path: build/artifacts
+          merge-multiple: false
+
+      - name: Check package contents and create release archives
+        shell: bash
+        run: |
+          for platform in linux macos windows; do
+            name="dekophony-ac4_${GITHUB_REF_NAME}_${platform}"
+            dir="build/artifacts/$name"
+            test ! -e "$dir/include"
+            test -s "$dir/LICENSE"
+            test -s "$dir/THIRD_PARTY_NOTICES.md"
+            test -s "$dir/licenses/Dekophony/LICENSE"
+            test -s "$dir/licenses/Dekophony/THIRD_PARTY_NOTICES.md"
+            if [[ "$platform" == windows ]]; then
+              test -s "$dir/dekophony-ac4.exe"
+              test -s "$dir/dekophony_ac4_ajoc.dll"
+              test -s "$dir/lib/dekophony_ac4_ajoc.lib"
+            else
+              test -s "$dir/dekophony-ac4"
+              chmod +x "$dir/dekophony-ac4"
+              if [[ "$platform" == macos ]]; then
+                test -s "$dir/lib/libdekophony_ac4_ajoc.dylib"
+              else
+                test -s "$dir/lib/libdekophony_ac4_ajoc.so"
+              fi
+            fi
+            cmake -E chdir "$dir" cmake -E tar cf "../$name.zip" --format=zip .
+            unzip -tq "$dir.zip"
+          done
+          ls -lh build/artifacts/*.zip
+
+      - name: Extract the tagged changelogs
+        shell: bash
+        run: |
+          changelog_section() {
+            local file="$1" language="$2"
+            [[ -f "$file" ]] || return 0
+            awk -v tag="$GITHUB_REF_NAME" -v language="$language" '
+              { sub(/\r$/, "") }
+              /^##[[:space:]]+/ {
+                if (selected) exit
+                version = $2
+                sub(/^\[/, "", version)
+                sub(/\]$/, "", version)
+                sub(/^v/, "", version)
+                selected = ("v" version == tag)
+                next
+              }
+              selected && !started && NF {
+                print "## " language "\n"
+                started = 1
+              }
+              started { print }
+              END { if (started) print "" }
+            ' "$file"
+          }
+
+          {
+            changelog_section CHANGELOG.md 简体中文
+            changelog_section CHANGELOG.en.md English
+          } > build/release-notes.md
+
+      - name: Publish the tagged release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          files=(build/artifacts/*.zip)
+          [[ "${#files[@]}" == 3 ]]
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # A rerun replaces the assets but keeps any edits to the release notes.
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          else
+            notes=(--generate-notes)
+            if [[ -s build/release-notes.md ]]; then
+              notes=(--notes-file build/release-notes.md)
+            fi
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Dekophony AC-4 A-JOC Decoder $GITHUB_REF_NAME" "${notes[@]}" "${files[@]}"
+          fi

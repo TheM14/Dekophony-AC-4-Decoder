@@ -1,0 +1,322 @@
+#include "dekophony/ac4_ajoc_decoder.h"
+#include "pipeline.h"
+#include <iostream>
+
+using namespace dekophony::ac4;
+using namespace dekophony::ac4::detail;
+namespace {
+struct Writer {
+    std::vector<uint8_t> data;
+    unsigned bit = 0;
+    void put(int x, int width = 1) {
+        for (int i = width - 1; i >= 0; --i) {
+            if (!(bit % 8)) data.push_back(0);
+            data.back() |= uint8_t(((x >> i) & 1) << (7 - bit % 8));
+            ++bit;
+        }
+    }
+};
+
+void check_headphones() {
+    using Mode = dekophony::audio::BinauralMode;
+    auto header = [](int operation) {
+        Writer w;
+        w.put(0b1010, 4);  // default ratio, no distribution, one extra byte
+        w.put(0, 2);       // no trim or bed downmix
+        w.put(1);
+        w.put(operation, 3);
+        w.put(0, 2);
+        Bits bits(w.data);
+        auto common = read_common(bits);
+        require(bits.pos() == w.bit, "common headphone length");
+        return common;
+    };
+    require(header(0).forced_mode == Mode::Off && header(1).forced_mode == Mode::Near &&
+                header(2).forced_mode == Mode::Far && !header(3).forced_mode,
+            "headphone operation codes");
+    Oamd oamd;
+    MatrixParser matrices;
+    Mixing mixing;
+    Stream s;
+    s.inputs = s.outputs = 1;
+    s.fixed = s.lfe = true;
+    auto read = [&](int operation, int mode, bool independent) {
+        s.common.reset();
+        if (operation >= 0) s.common = header(operation);
+        s.iframe = independent;
+        Writer w;
+        w.put(0, 6);  // no branches or matrix points
+        w.put(1);     // predictor reset
+        w.put(0b011, 3);  // no dialogue update, explicit timing
+        w.put(0, 1);
+        w.put(1, 3);
+        w.put(0, 8);
+        for (int j = 0; j < 2; ++j) {
+            w.put(1);  // inactive, with no position change
+            w.put(mode >= 0);
+            if (mode >= 0) {
+                w.put(0, 4);
+                w.put(0b01, 2);
+                w.put(mode, 2);
+                w.put(0, 4);
+            }
+        }
+        Bits bits(w.data);
+        auto events = oamd.parse(bits, s, false, matrices, mixing);
+        require(bits.pos() == w.bit && events.size() == 1 &&
+                    !events[0].states[0].binaural_mode, "headphone payload or LFE");
+        return events[0].states[1].binaural_mode;
+    };
+    require(read(3, 2, true) == Mode::Far && read(-1, -1, false) == Mode::Far &&
+                read(-1, 0, false) == Mode::Off && read(-1, -1, true) == Mode::Mid,
+            "manual mode changes, hold and independent reset");
+    require(read(1, 2, true) == Mode::Near && read(-1, 3, false) == Mode::Near,
+            "forced mode precedence");
+}
+
+void check_matrix_history() {
+    auto update = [](MatrixParser& parser, int points) {
+        Writer w;
+        w.put(0, 3);
+        w.put(1);
+        w.put(points, 2);
+        for (int i = 0; i < points; ++i) {
+            w.put(8 * i, 5);
+            w.put(0, 6);
+        }
+        if (points) {
+            w.put(7, 3);  // one fine dry band
+            w.put(0, 2);
+        }
+        w.put(points == 2);
+        if (points == 2) {
+            w.put(0);  // absolute 50
+            w.put(1);
+            w.put(0b1101, 4);  // time difference -2
+        } else if (points) {
+            w.put(1);
+            w.put(0);  // time difference zero
+        }
+        Bits bits(w.data);
+        auto m = parser.parse(bits, 1, 1);
+        require(bits.pos() == w.bit, "matrix payload length");
+        return m;
+    };
+    MatrixParser parser;
+    update(parser, 2);
+    require(update(parser, 1).points[0].dry[0][0] == -410. / 2048, "second matrix reference");
+    update(parser, 2);
+    update(parser, 0);
+    update(parser, 0);
+    require(update(parser, 1).points[0].dry[0][0] == 0., "first matrix reference after gap");
+}
+
+// One silent mono ASF long window. A direct position update is sufficient
+// to distinguish the two paths after exchanging physical packet indices.
+std::vector<uint8_t> mono(int x, int offset) {
+    Writer a;
+    a.put(0, 3);  // all inputs active, no A-SPX, ASF
+    a.put(1);
+    a.put(0, 6);
+    a.put(0, 8);
+    a.put(0);
+    a.put(1);
+    a.put(0);
+    a.put(1, 3);
+    a.put(offset, 6);
+    a.put(0, 2);
+    a.put(1);
+    a.put(0);
+    a.put(0);  // inactive downmix, no extra bytes
+    a.put(0, 3);
+    a.put(0);
+    a.put(0, 2);
+    a.put(1);  // no matrix update
+    a.put(0);
+    a.put(1);  // keep dialogue matrix
+    a.put(0);
+    a.put(1);  // use downmix timing
+    a.put(0);
+    a.put(1);  // active, default gain and priority
+    a.put(x, 6);
+    a.put(31, 6);
+    a.put(1);
+    a.put(0, 4);
+    a.put(1);
+    a.put(1);
+    a.put(0);  // default zones and size
+    Writer sub;
+    sub.put(int(a.data.size()), 15);
+    sub.put(0);
+    sub.data.insert(sub.data.end(), a.data.begin(), a.data.end());
+    return sub.data;
+}
+std::vector<uint8_t> packet(int seq, bool swap, bool duplicate = false, bool channels = false) {
+    Writer pres;
+    pres.put(0);
+    pres.put(80, 7);
+    pres.put(0, 7);  // -20 dBFS, no DRC
+    pres.put(1);
+    pres.put(seq != 0);
+    if (!seq) {
+        pres.put(8, 6);
+        pres.put(63, 6);
+    }
+    std::array<std::vector<uint8_t>, 3> parts = {pres.data, mono(0, 2), mono(62, 0)};
+    if (swap) std::swap(parts[1], parts[2]);
+
+    Writer toc;
+    toc.put(2, 2);
+    toc.put(seq, 10);
+    toc.put(0);
+    toc.put(1);
+    toc.put(13, 4);
+    toc.put(1);
+    toc.put(1);
+    toc.put(0, 2);
+    toc.put(0);
+    toc.put(0, 3);
+    toc.put(2, 2);
+    toc.put(0, 16);
+    toc.put(1, 3);
+    toc.put(0, 3);  // presentation order 1, 0
+    toc.put(0, 3);
+    toc.put(1);
+    toc.put(0, 2);
+    for (int group = 0; group < 2; ++group) {
+        toc.put(5, 3);
+        toc.put(channels);
+        toc.put(0);  // no shared OAMD
+        toc.put(1);
+        toc.put(0, 2);
+        toc.put(0, 4);
+        toc.put(1);
+        toc.put(!seq && group == 1);
+        if (!seq && group == 1) {
+            toc.put(7, 3);  // default ratio, distribute bed, additional data
+            toc.put(0);     // one byte
+            toc.put(1);
+            toc.put(2, 2);
+            toc.put(0, 2);
+            toc.put(1, 2);
+            toc.put(0);
+        }
+        toc.put(0, 4);
+        toc.put(1);
+        toc.put(0, 2);
+        toc.put(1);
+        toc.put(duplicate ? 1 : 1 + (group ^ int(swap)), 2);
+        toc.put(0);
+    }
+    toc.put(3, 2);
+    for (auto& part : parts) toc.put(int(part.size()), 11);
+    for (auto& part : parts) toc.data.insert(toc.data.end(), part.begin(), part.end());
+    return toc.data;
+}
+void check(const dekophony::Status& status) {
+    if (!status.ok()) throw status;
+}
+void check_shared_subbands() {
+    Clock clock;
+    Stream wide, narrow;
+    wide.inputs = wide.outputs = 2;
+    wide.lfe = true;
+    narrow.inputs = narrow.outputs = 1;
+    Path loud(wide, clock), quiet(narrow, clock);
+    SubbandBuffers buffers;
+    auto run = [&](Path& path, double level) {
+        CoreFrame core;
+        Block block{clock.length, 1, Reals(clock.length)};
+        block.spectrum[0] = level;
+        core.channels.assign(path.inputs + path.lfe, Channel{block});
+        Target target;
+        target.dry.resize(path.inputs * path.outputs);
+        for (int i = 0; i < path.inputs; ++i) target.dry[i * path.inputs + i].fill(1);
+        Control control;
+        control.matrix = {path.inputs, path.outputs, {}, {target}};
+        return path.process({}, clock, &core, std::move(control), path.inputs, buffers);
+    };
+    for (int i = 0; i < 4; ++i) {
+        auto signal = run(loud, 1024);
+        if (i)
+            for (const auto& row : signal)
+                require(std::any_of(row.begin(), row.end(), [](double x) { return x != 0; }),
+                        "missing active group");
+        auto silence = run(quiet, 0);
+        require(silence.size() == 1 && silence[0] == Reals(clock.length), "leakage between groups");
+    }
+}
+}  // namespace
+int main() {
+    try {
+        check_matrix_history();
+        check_headphones();
+        check_shared_subbands();
+        auto a = packet(0, false), b = packet(1, true);
+        Levels levels;
+        for (auto* data : {&a, &b}) {
+            auto toc = parse_toc(*data, levels, -31);
+            require(toc.streams.size() == 2 && toc.streams[0].group == 1 && toc.streams[1].group == 0,
+                    "presentation order");
+            require(std::abs(toc.streams[0].gain - std::pow(10., -13. / 20)) < 1e-14 &&
+                        toc.streams[1].gain == 0,
+                    "retained group gain");
+        }
+        Decoder decoder;
+        check(decoder.open_stream());
+        check(decoder.push_packet(a));
+        check(decoder.push_packet(b));
+        check(decoder.finish());
+        require(!decoder.stats().lfe && decoder.stats().substreams == 2, "unexpected LFE");
+        uint64_t pts = 0;
+        int events = 0;
+        while (decoder.ready()) {
+            dekophony::audio::ObjectAudioFrame f;
+            check(decoder.pull(f));
+            require(f.valid() && f.object_count == 2 && f.pts_samples == pts && f.frame_samples,
+                    "split PCM geometry");
+            pts += f.frame_samples;
+            require(std::all_of(f.pcm_planar.begin(), f.pcm_planar.end(), [](float v) { return v == 0; }),
+                    "silent input");
+            if (!f.metadata) continue;
+            auto& scene = *f.metadata;
+            require(scene.has_trim && scene.trim.warp_mode == 2 && scene.trim.global_trim_mode == 1 &&
+                        scene.program.b_bed_chan_distribute,
+                    "missing inline OAMD or carried trim");
+            require(scene.object_count == 2 && !scene.program.lfe_present, "unexpected bed");
+            int64_t expected = 1601 + 2048 * (events / 2) + 64 * (events % 2);
+            require(int64_t(f.pts_samples) + scene.blocks[0].block_offset_samples == expected,
+                    "asynchronous commands");
+            auto& left = scene.objects[0].blocks[0].render;
+            auto& right = scene.objects[1].blocks[0].render;
+            require(!left.not_active && left.qx == 32767, "swapped first object");
+            require(events ? (!right.not_active && right.qx == 0) : right.not_active,
+                    "second object timing");
+            ++events;
+        }
+        require(pts == 4096 && events == 4, "lost commands");
+        Options causal;
+        causal.retain_signal_delay = true;
+        check(decoder.open_stream(causal));
+        check(decoder.push_packet(a));
+        check(decoder.push_packet(b));
+        check(decoder.finish());
+        require(decoder.stats().metadata_origin == 2337 && !decoder.stats().trimmed_samples,
+                "causal origin");
+        while (decoder.ready()) {
+            dekophony::audio::ObjectAudioFrame f;
+            check(decoder.pull(f));
+            if (f.pts_samples == 0) require(!f.metadata, "early metadata in causal mode");
+        }
+        require(decoder.stats().samples == 4096 && decoder.stats().updates == 2, "wrong causal tail");
+        check(decoder.open_stream());
+        require(!decoder.push_packet(packet(0, false, true)).ok(), "duplicate audio index");
+        check(decoder.open_stream());
+        auto status = decoder.push_packet(packet(0, false, false, true));
+        require(status.code() == DEKOPHONY_ERR_NOT_SUPPORTED && !decoder.ready(),
+                "channel-based payload accepted");
+    } catch (const dekophony::Status& e) {
+        std::cerr << e.message() << '\n';
+        return 1;
+    }
+}

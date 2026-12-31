@@ -1,0 +1,13 @@
+#pragma once
+#include "syntax.h"
+#include <memory>
+namespace dekophony::ac4::detail {
+class Input {
+public:
+    virtual ~Input() = default;
+    virtual uint64_t remaining_packets(uint64_t limit) const = 0;
+    virtual bool read(std::vector<uint8_t>& packet) = 0;
+    int64_t start = 0, end = INT64_MAX, step = 0;
+};
+std::unique_ptr<Input> open_input(const std::string& path);
+}  // namespace dekophony::ac4::detail

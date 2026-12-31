@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.20)
+project(Ac4PackageTest LANGUAGES CXX)
+enable_testing()
+
+# Link the exact binaries in the archive, using the headers from the same build.
+if(NOT PACKAGE_DIR)
+    message(FATAL_ERROR "Set PACKAGE_DIR to the unpacked release directory")
+endif()
+get_filename_component(root "${PACKAGE_DIR}" ABSOLUTE)
+if(NOT PACKAGE_INCLUDE_DIR)
+    set(PACKAGE_INCLUDE_DIR "${root}/include")
+endif()
+set(cli "${root}/dekophony-ac4${CMAKE_EXECUTABLE_SUFFIX}")
+if(NOT EXISTS "${cli}")
+    message(FATAL_ERROR "Missing installed CLI")
+endif()
+add_test(NAME installed_cli COMMAND "${CMAKE_COMMAND}" "-DCLI=${cli}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/../test_cli.cmake")
+
+set(decoder "${root}/lib/${CMAKE_SHARED_LIBRARY_PREFIX}dekophony_ac4_ajoc${CMAKE_SHARED_LIBRARY_SUFFIX}")
+if(WIN32)
+    set(decoder "${root}/lib/dekophony_ac4_ajoc.lib")
+endif()
+if(NOT EXISTS "${decoder}")
+    message(FATAL_ERROR "Missing packaged decoder library: ${decoder}")
+endif()
+add_executable(consumer ../../module/ac4_ajoc_decoder/tests/test_abi.cpp)
+target_compile_features(consumer PRIVATE cxx_std_20)
+target_include_directories(consumer PRIVATE "${PACKAGE_INCLUDE_DIR}")
+target_link_libraries(consumer PRIVATE "${decoder}")
+if(WIN32)
+    add_custom_command(TARGET consumer POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${root}/dekophony_ac4_ajoc.dll" "$<TARGET_FILE_DIR:consumer>" VERBATIM)
+endif()
+add_test(NAME installed_module COMMAND consumer ${AC4_BACKEND_INPUT})

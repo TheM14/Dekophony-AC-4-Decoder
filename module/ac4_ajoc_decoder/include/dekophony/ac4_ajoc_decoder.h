@@ -1,0 +1,61 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include "dekophony/object_audio.h"
+#include "dekophony/status.h"
+
+namespace dekophony::ac4 {
+enum class Model { Analytic, Packed, Published };
+enum class Bandwidth { Full, Objects, Extended };
+struct Options {
+    int target_level = 0;
+    Model model = Model::Analytic;
+    Bandwidth bandwidth = Bandwidth::Full;
+    bool apply_aspx = true;
+    bool preflatten = false;
+    bool adaptive = true;
+    bool inclusive_ramps = true;
+    bool skip_first_frame = false;
+    bool retain_signal_delay = false;
+};
+struct DecodeRequest {
+    std::string path;  // UTF-8 elementary stream or MP4
+    Options options;
+    uint64_t frame_limit = 0;
+};
+struct Statistics {
+    uint64_t coded_frames = 0, samples = 0, updates = 0;
+    uint32_t object_count = 0, substreams = 0, frame_length = 0, signal_delay_samples = 0;
+    uint32_t trimmed_samples = 0;
+    int dialnorm_bits = -1;
+    int64_t metadata_origin = 0;
+    bool lfe = false;
+};
+class Decoder {
+public:
+    Decoder();
+    ~Decoder();
+    Decoder(const Decoder&) = delete;
+    Decoder& operator=(const Decoder&) = delete;
+    Status open(const DecodeRequest& request);
+    // File packets including pre-roll, capped by frame_limit. The first query
+    // scans sync headers for raw input. Zero means unknown (e.g. packet mode).
+    uint64_t packet_count() const;
+    Status read(audio::ObjectAudioFrame& frame, bool& eof);
+    // A packet is one raw_ac4_frame, without the sync header or CRC.
+    Status open_stream(const Options& options = {});
+    Status push_packet(std::span<const uint8_t> payload);
+    bool ready() const;
+    Status pull(audio::ObjectAudioFrame& frame);
+    Status finish();
+    Statistics stats() const;
+    void close();
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+}  // namespace dekophony::ac4
