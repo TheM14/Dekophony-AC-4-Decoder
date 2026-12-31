@@ -44,6 +44,8 @@ public:
     // File packets including pre-roll, capped by frame_limit. The first query
     // scans sync headers for raw input. Zero means unknown (e.g. packet mode).
     uint64_t packet_count() const;
+    // Presentation length at 48 kHz after MP4 edits and frame_limit. Zero if unknown.
+    uint64_t sample_count() const;
     Status read(audio::ObjectAudioFrame& frame, bool& eof);
     // A packet is one raw_ac4_frame, without the sync header or CRC.
     Status open_stream(const Options& options = {});
@@ -51,6 +53,12 @@ public:
     bool ready() const;
     Status pull(audio::ObjectAudioFrame& frame);
     Status finish();
+    // Exact in-memory snapshots include pending output. Valid only on the
+    // same open decoder. In packet mode resume feeding at stats().coded_frames.
+    struct Checkpoint;
+    using CheckpointPtr = std::shared_ptr<const Checkpoint>;
+    Status checkpoint(CheckpointPtr& out) const;
+    Status restore(const CheckpointPtr& point);
     Statistics stats() const;
     void close();
 

@@ -4,22 +4,20 @@
 
 namespace dekophony::ac4 {
 using detail::require;
-struct Decoder::State {
+namespace {
+struct Session {};
+struct Playback {
     detail::Pipeline pipeline;
     detail::Timeline timeline;
-    std::unique_ptr<detail::Input> source;
-    std::vector<uint8_t> bytes;
-    uint64_t limit = 0;
-    std::optional<uint64_t> packets;
     bool finished = false, failed = false;
     Statistics statistics;
 
-    void packet(detail::Bytes payload) {
+    void packet(detail::Bytes payload, int64_t step = 0) {
         require(!finished && !failed, "AC-4 decoder is closed", DEKOPHONY_ERR_STATE);
         auto data = pipeline.decode(payload);
         auto clock = pipeline.clock;
-        if (source && source->step)
-            require(source->step == clock.sample(clock.length), "AC-4 and MP4 clocks disagree");
+        if (step)
+            require(step == clock.sample(clock.length), "AC-4 and MP4 clocks disagree");
         statistics.coded_frames = pipeline.frames;
         statistics.object_count = pipeline.objects;
         statistics.lfe = pipeline.lfe;
@@ -44,28 +42,42 @@ struct Decoder::State {
         if (frame.metadata) statistics.updates += frame.metadata->block_count;
     }
     template <class F>
-    Status call(F f) {
+    Status call(F f, bool fatal = true) {
         try {
             f();
             return Status::success();
         } catch (const Status& s) {
-            failed = true;
+            if (fatal) failed = true;
             return Status::fail(s.code(), s.stage(),
                                 "packet " + std::to_string(pipeline.frames) + ": " + s.message());
         } catch (const std::bad_alloc&) {
-            failed = true;
+            if (fatal) failed = true;
             return Status::fail(DEKOPHONY_ERR_OUT_OF_MEMORY, "ac4", "allocation failed");
         } catch (const std::exception& e) {
-            failed = true;
+            if (fatal) failed = true;
             return Status::fail(DEKOPHONY_ERR_INTERNAL, "ac4", e.what());
         }
     }
 };
-namespace {
 Status closed() {
     return Status::fail(DEKOPHONY_ERR_STATE, "ac4", "decoder is not open in the requested mode");
 }
 }  // namespace
+struct Decoder::State : Playback {
+    std::shared_ptr<const Session> session = std::make_shared<Session>();
+    std::unique_ptr<detail::Input> source;
+    std::vector<uint8_t> bytes;
+    uint64_t limit = 0;
+    std::optional<uint64_t> packets;
+};
+struct Decoder::Checkpoint {
+    std::shared_ptr<const Session> session;
+    std::unique_ptr<detail::Input::Position> position;
+    detail::PipelineState pipeline;
+    detail::Timeline timeline;
+    Statistics statistics;
+    bool finished = false;
+};
 Decoder::Decoder() = default;
 Decoder::~Decoder() = default;
 void Decoder::close() {
@@ -89,7 +101,7 @@ Status Decoder::open(const DecodeRequest& request) {
         s.timeline.start = s.source->start;
         s.timeline.end = s.source->end;
         require(s.source->read(s.bytes), "empty AC-4 input");
-        s.packet(s.bytes);
+        s.packet(s.bytes, s.source->step);
     });
     if (!status.ok()) close();
     return status;
@@ -108,6 +120,15 @@ uint64_t Decoder::packet_count() const {
     }
     return *s.packets;
 }
+uint64_t Decoder::sample_count() const {
+    const auto count = packet_count();
+    if (!count) return 0;
+    auto& s = *state_;
+    const auto step = s.pipeline.clock.sample(s.pipeline.clock.length);
+    if (count > uint64_t(INT64_MAX / step)) return 0;
+    const auto stop = std::min(s.source->end, int64_t(count) * step);
+    return std::max<int64_t>(0, stop - s.source->start);
+}
 Status Decoder::read(audio::ObjectAudioFrame& frame, bool& eof) {
     eof = false;
     if (!state_ || !state_->source || state_->failed) return closed();
@@ -117,7 +138,7 @@ Status Decoder::read(audio::ObjectAudioFrame& frame, bool& eof) {
             if ((s.limit && s.statistics.coded_frames >= s.limit) || !s.source->read(s.bytes))
                 s.finish();
             else
-                s.packet(s.bytes);
+                s.packet(s.bytes, s.source->step);
         }
         if (s.timeline.output.empty())
             eof = true;
@@ -139,6 +160,35 @@ bool Decoder::ready() const {
 Status Decoder::pull(audio::ObjectAudioFrame& frame) {
     if (!ready() || state_->source) return closed();
     return state_->call([&] { state_->pop(frame); });
+}
+Status Decoder::checkpoint(CheckpointPtr& out) const {
+    if (!state_ || state_->failed) return closed();
+    auto& s = *state_;
+    return s.call([&] {
+        auto point = std::make_shared<Checkpoint>();
+        point->session = s.session;
+        if (s.source) point->position = s.source->tell();
+        point->pipeline = s.pipeline;
+        point->timeline = s.timeline;
+        point->statistics = s.statistics;
+        point->finished = s.finished;
+        out = std::move(point);
+    }, false);
+}
+Status Decoder::restore(const CheckpointPtr& point) {
+    if (!state_) return closed();
+    auto& s = *state_;
+    if (!point || point->session != s.session)
+        return Status::fail(DEKOPHONY_ERR_INVALID_ARGUMENT, "ac4", "checkpoint from another session");
+    return s.call([&] {
+        Playback next;
+        static_cast<detail::PipelineState&>(next.pipeline) = point->pipeline;
+        next.timeline = point->timeline;
+        next.statistics = point->statistics;
+        next.finished = point->finished;
+        if (s.source) s.source->seek(*point->position);
+        static_cast<Playback&>(s) = std::move(next);
+    }, false);
 }
 Statistics Decoder::stats() const {
     return state_ ? state_->statistics : Statistics{};

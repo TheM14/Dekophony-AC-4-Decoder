@@ -246,9 +246,37 @@ void check_shared_subbands() {
         require(silence.size() == 1 && silence[0] == Reals(clock.length), "leakage between groups");
     }
 }
+void check_checkpoints() {
+    Decoder decoder;
+    Decoder::CheckpointPtr point;
+    require(!decoder.checkpoint(point).ok(), "checkpoint before open");
+    check(decoder.open_stream());
+    require(!decoder.restore(point).ok() && !decoder.sample_count(), "invalid stream checkpoint");
+    check(decoder.push_packet(packet(0, false)));
+    check(decoder.checkpoint(point));
+    require(!decoder.push_packet({}).ok(), "bad packet accepted");
+    for (int pass = 0; pass < 2; ++pass) {
+        check(decoder.restore(point));
+        require(decoder.stats().coded_frames == 1 && !decoder.ready(), "packet cursor");
+        check(decoder.push_packet(packet(1, true)));
+        check(decoder.finish());
+        Decoder::CheckpointPtr tail;
+        check(decoder.checkpoint(tail));
+        dekophony::audio::ObjectAudioFrame a, b;
+        check(decoder.pull(a));
+        check(decoder.restore(tail));
+        check(decoder.pull(b));
+        require(a.pts_samples == b.pts_samples && a.pcm_planar == b.pcm_planar && a.metadata &&
+                    b.metadata && b.metadata->objects[0].blocks[0].render.qx == 32767,
+                "pending output was lost");
+    }
+    check(decoder.open_stream());
+    require(!decoder.restore(point).ok(), "checkpoint survived reopen");
+}
 }  // namespace
 int main() {
     try {
+        check_checkpoints();
         check_matrix_history();
         check_headphones();
         check_shared_subbands();

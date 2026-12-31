@@ -79,6 +79,8 @@ void test(const fs::path& path, const char* refs) {
     DecodeRequest req;
     req.path = name;
     check(decoder.open(req));
+    Decoder::CheckpointPtr initial;
+    check(decoder.checkpoint(initial));
     auto packets = decoder.packet_count();
     require(packets && decoder.stats().coded_frames == 1, "packet count consumed input");
     Reference reference;
@@ -88,6 +90,7 @@ void test(const fs::path& path, const char* refs) {
     if (input) check(stream.open_stream());
     bool drained = false;
     uint64_t pts = 0;
+    std::vector<float> first;
     audio::ObjectAudioFrame frame;
     bool eof = false;
     std::vector<uint8_t> bytes;
@@ -124,10 +127,12 @@ void test(const fs::path& path, const char* refs) {
                         bool(frame.metadata) == bool(next.metadata),
                     "packet/file mismatch");
         }
+        if (!pts) first = frame.pcm_planar;
         reference.compare(frame, info.lfe);
         pts += frame.frame_samples;
     }
-    require(pts && decoder.stats().samples == pts && !stream.ready(), "missing tail");
+    require(pts && decoder.stats().samples == pts && decoder.sample_count() == pts && !stream.ready(),
+            "missing tail");
     require(decoder.stats().coded_frames == packets && decoder.packet_count() == packets &&
                 !stream.packet_count(),
             "incorrect file or stream packet count");
@@ -139,6 +144,10 @@ void test(const fs::path& path, const char* refs) {
     require(eof, "unstable EOF");
     std::cout << " " << pts << " samples " << decoder.stats().updates << " commands";
     reference.finish(pts);
+    require(!prefix.restore(initial).ok(), "checkpoint accepted by another decoder");
+    check(decoder.restore(initial));
+    check(decoder.read(frame, eof));
+    require(!eof && !frame.pts_samples && frame.pcm_planar == first, "file checkpoint");
     std::cout << std::endl;
 }
 }  // namespace

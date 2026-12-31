@@ -61,12 +61,15 @@ Cursor take_sync_frame(Cursor& raw) {
     if (size == 65535) size = unsigned(header.number(3));
     return raw.take(header.pos - raw.pos + size + 2 * (word == 0xac41));
 }
-class File final : public Input {
-    demux::Source source;
+struct FilePosition : Input::Position {
     Cursor raw, sizes, chunks, table;
-    unsigned fixed = 0, count = 0, chunk = 0, change = 0, remaining = 0, per_chunk = 0, description = 0;
-    bool wide = false;
+    unsigned count = 0, chunk = 0, change = 0, remaining = 0, per_chunk = 0;
     Offset offset = 0;
+};
+class File final : public Input, private FilePosition {
+    demux::Source source;
+    unsigned fixed = 0, description = 0;
+    bool wide = false;
     std::vector<std::pair<Offset, Offset>> media;
 
     void open_mp4(Cursor file) {
@@ -167,6 +170,12 @@ public:
             raw = Cursor(source);
         else
             open_mp4(Cursor(source));
+    }
+    std::unique_ptr<Input::Position> tell() const override {
+        return std::make_unique<FilePosition>(static_cast<const FilePosition&>(*this));
+    }
+    void seek(const Input::Position& position) override {
+        static_cast<FilePosition&>(*this) = static_cast<const FilePosition&>(position);
     }
     uint64_t remaining_packets(uint64_t limit) const override {
         if (!raw) return std::min<uint64_t>(limit, count);

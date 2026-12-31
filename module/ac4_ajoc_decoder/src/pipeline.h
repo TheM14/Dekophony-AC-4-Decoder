@@ -40,15 +40,17 @@ struct Packet {
     Planes pcm;
     std::vector<std::vector<Event>> metadata;
 };
-struct Pipeline {
+struct PipelineState {
     Options options;
     Clock clock;
     Levels levels;
     std::vector<Path> paths;
-    SubbandBuffers buffers;
     int objects = 0, dialnorm = -1;
     bool lfe = false;
     int64_t frames = 0;
+};
+struct Pipeline : PipelineState {
+    SubbandBuffers buffers;
     int trim() const { return options.retain_signal_delay ? 0 : clock.delay(); }
     int origin() const { return clock.length / 2 + 577 + clock.delay() - trim(); }
     Packet decode(Bytes payload);

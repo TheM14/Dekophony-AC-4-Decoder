@@ -4,6 +4,12 @@
 namespace dekophony::ac4::detail {
 class Input {
 public:
+    // A bookmark borrows the paged source. Only the input that created it may use it.
+    struct Position {
+        virtual ~Position() = default;
+    };
+    virtual std::unique_ptr<Position> tell() const = 0;
+    virtual void seek(const Position& position) = 0;
     virtual ~Input() = default;
     virtual uint64_t remaining_packets(uint64_t limit) const = 0;
     virtual bool read(std::vector<uint8_t>& packet) = 0;
