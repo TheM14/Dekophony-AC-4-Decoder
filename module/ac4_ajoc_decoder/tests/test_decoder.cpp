@@ -328,7 +328,13 @@ int main(int argc, char** argv) {
                     for (const auto& part : toc.streams) {
                         auto& [config, parser, state, matrices] = paths[{part.group, part.slot}];
                         auto bits = audio_bits(part.audio);
+                        auto scan = bits;
+                        auto previous = config;
                         auto core = decode_core(bits, toc, part, config);
+                        auto header = decode_core(scan, toc, part, previous, false);
+                        require(scan.pos() == bits.pos() && previous == config &&
+                                    header.extension == core.extension && header.compand == core.compand,
+                                "ASF scan diverged from decode");
                         auto control = parser.parse(bits, core, toc.clock, part, Model::Analytic);
                         Mixing mixing;
                         auto updates = state.parse(bits, part, toc.alternative, matrices, mixing);

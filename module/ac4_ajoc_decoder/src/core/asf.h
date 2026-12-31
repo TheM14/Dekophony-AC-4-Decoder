@@ -18,5 +18,6 @@ struct CoreFrame {
     Config config;
 };
 Bits audio_bits(Bytes data);
-CoreFrame decode_core(Bits& b, const Toc& toc, const Stream& s, Config& config);
+CoreFrame decode_core(Bits& b, const Toc& toc, const Stream& s, Config& config,
+                      bool reconstruct = true);
 }  // namespace dekophony::ac4::detail

@@ -176,7 +176,7 @@ Packet Pipeline::decode(Bytes payload, bool scan) {
             path.matrices = {};
         }
         auto b = audio_bits(s.audio);
-        auto core = decode_core(b, info, s, path.config);
+        auto core = decode_core(b, info, s, path.config, !scan);
         Control control;
         control.spx = path.spx.parse(b, core, clock, s, options.model);
         control.gain = s.gain;

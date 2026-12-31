@@ -83,7 +83,7 @@ constexpr auto spectral_books() {
     }
     return books;
 }
-Channel spectrum(Bits& b, const Layout& grid, Noise& noise) {
+Channel spectrum(Bits& b, const Layout& grid, Noise* noise) {
     static constexpr auto books = spectral_books();
     // Quantized lines are integers. Cache the same power for the common
     // magnitudes and leave large escape values on the full-precision path.
@@ -146,6 +146,13 @@ Channel spectrum(Bits& b, const Layout& grid, Noise& noise) {
             continue;
         if (!first) scale += huffman<tables::asf>(b, 0) - 60;
         require(scale >= 0 && scale <= 255, "invalid scale factor");
+        if (!noise) {
+            // Only the zero/nonzero distinction determines which noise
+            // symbols follow. Spectral values never carry to another packet.
+            band.power = 1;
+            first = false;
+            continue;
+        }
         double gain = std::exp2((scale - 100) * .25);
         for (double& x : band.values) {
             auto n = size_t(std::abs(x));
@@ -160,15 +167,16 @@ Channel spectrum(Bits& b, const Layout& grid, Noise& noise) {
     if (b.get())
         for (auto& band : bands) {
             if (band.power) {
-                previous = 1.44269504 * std::log(band.power);
+                if (noise) previous = 1.44269504 * std::log(band.power);
                 continue;
             }
             int index = huffman<tables::asf>(b, 12);
-            if (!index) continue;
+            if (!index || !noise) continue;
             previous += index - 17;
             double amp = std::exp2(.5 * previous);
-            for (auto& x : band.values) x = amp * noise.next();
+            for (auto& x : band.values) x = amp * noise->next();
         }
+    if (!noise) return {};
     Channel result;
     int next = 0;
     for (auto& g : grid) {
@@ -220,7 +228,7 @@ Parameters stereo(Bits& b, const Layout& grid) {
     return p;
 }
 
-void element(Bits& b, int length, int count, Noise& rng, std::vector<Channel>& out) {
+void element(Bits& b, int length, int count, Noise* rng, std::vector<Channel>& out) {
     if (count == 1) require(!b.get(), "unsupported spectral frontend");
     if (count == 2 && !b.get()) {
         auto left = layout(b, length), right = layout(b, length);
@@ -236,7 +244,7 @@ void element(Bits& b, int length, int count, Noise& rng, std::vector<Channel>& o
     for (int i = 0; i < pairs; ++i) params.push_back(stereo(b, grid));
     size_t start = out.size();
     for (int i = 0; i < count; ++i) out.push_back(spectrum(b, grid, rng));
-    if (!pairs) return;
+    if (!pairs || !rng) return;
     // Table 178 expressed as two ordered rotations. Tables 179 and 180
     // extend the same pairwise operation to the surround channels.
     constexpr int order[][4] = {{0, 1, 0, 2}, {1, 0, 1, 2}, {0, 2, 0, 1}, {1, 2, 0, 2},
@@ -289,10 +297,11 @@ Bits audio_bits(Bytes data) {
     require(size <= b.left() / 8, "invalid audio size");
     return Bits(data.subspan(b.pos() / 8, size));
 }
-CoreFrame decode_core(Bits& b, const Toc& toc, const Stream& s, Config& config) {
+CoreFrame decode_core(Bits& b, const Toc& toc, const Stream& s, Config& config, bool reconstruct) {
     CoreFrame frame;
     int n = toc.clock.length;
-    Noise rng(toc.sequence);
+    Noise generator(toc.sequence);
+    auto* rng = reconstruct ? &generator : nullptr;
     if (s.fixed)
         require(!b.get(3), "unsupported static downmix codec");
     else {
