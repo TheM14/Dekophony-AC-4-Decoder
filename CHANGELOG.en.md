@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md)
 
+## v1.0.1
+
+**The decoder now supports sample-accurate seeking and state restoration.** Both features are available in the C++ module and the shared library C API. CLI usage is unchanged.
+
+- Players can query the length of raw streams and MP4 files and seek to a specific sample at 48 kHz. MP4 positions follow the edited programme timeline. After a seek, the first frame starts at timestamp zero and carries the object state and binaural modes in effect at the target.
+- Sequential reads and seeks share an index. On the first long jump, the decoder skips waveform synthesis for intervening packets and resumes full decoding near the target. Cancelling a seek preserves the previous playback position.
+- File and packet inputs both support checkpoints. Restoring a checkpoint in the same session recovers filter state, the timeline and pending object frames.
+- Fixed the display of several equations on GitHub in both the Chinese and English mathematical guides.
+
 ## v1.0.0
 
 **Supports decoding 48 kHz AC-4 A-JOC Level 3 and Level 4 streams.** `dekophony-ac4` reconstructs audio objects from raw streams or MP4 files. You can export an ADM BWF or DAMF master, or render a multichannel or binaural WAV.
