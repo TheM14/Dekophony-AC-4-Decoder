@@ -22,6 +22,6 @@ struct Oamd {
     std::vector<Object> objects;
     int dialogue = 0;
     std::vector<Event> parse(Bits& b, const Stream& s, bool alternative, MatrixParser& matrices,
-                             Mixing& mixing);
+                             Mixing& mixing, bool expand = true);
 };
 }  // namespace dekophony::ac4::detail

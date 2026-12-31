@@ -1,5 +1,8 @@
 #include "dekophony/ac4_ajoc_decoder.h"
 #include "pipeline.h"
+#include <chrono>
+#include <cstdio>
+#include <fstream>
 #include <iostream>
 
 using namespace dekophony::ac4;
@@ -246,12 +249,78 @@ void check_shared_subbands() {
         require(silence.size() == 1 && silence[0] == Reals(clock.length), "leakage between groups");
     }
 }
+void check_seek() {
+    constexpr int packets = 8300;
+    constexpr uint64_t samples = packets * 2048;
+    struct File {
+        std::string name = "ac4-seek-" +
+                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                           ".ac4";
+        ~File() { std::remove(name.c_str()); }
+    } file;
+    {
+        // More than one index compaction interval. Only packet zero carries
+        // the common trim and group gains. The physical order alternates.
+        std::ofstream out(file.name, std::ios::binary);
+        for (int i = 0; i < packets; ++i) {
+            auto bytes = packet(i ? 1 + (i - 1) % 1023 : 0, i % 2 != 0);
+            out.write("\xac\x40", 2);
+            out.put(char(bytes.size() >> 8));
+            out.put(char(bytes.size()));
+            out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        }
+        require(bool(out), "cannot write A-JOC test stream");
+    }
+    Decoder decoder;
+    DecodeRequest request;
+    request.path = file.name;
+    request.options.target_level = -31;
+    check(decoder.open(request));
+    require(decoder.sample_count() == samples, "wrong raw duration");
+    int calls = 0;
+    auto status = decoder.seek(samples - 1, [&] { return ++calls == 150; });
+    require(status.code() == DEKOPHONY_ERR_CANCELLED && decoder.stats().coded_frames == 1,
+            "cancelled seek changed the cursor");
+    dekophony::audio::ObjectAudioFrame frame;
+    bool eof = false;
+    check(decoder.read(frame, eof));
+    require(!eof && !frame.pts_samples && frame.metadata, "cancelled seek lost initial frame");
+    for (auto target : {samples - 1, samples / 2 + 137, samples - 2050, uint64_t(65536)}) {
+        check(decoder.seek(target));
+        require(!decoder.stats().samples && decoder.ready(), "seek did not prime the next read");
+        check(decoder.read(frame, eof));
+        require(!eof && frame.valid() && !frame.pts_samples && frame.metadata &&
+                    !frame.metadata->blocks.front().block_offset_samples &&
+                    frame.metadata->has_trim && frame.metadata->trim.warp_mode == 2 &&
+                    frame.metadata->objects[0].blocks[0].render.qx == 32767 &&
+                    frame.metadata->objects[1].blocks[0].render.qx == 0,
+                "seek lost inherited group state");
+        if (target == samples - 1) require(frame.frame_samples == 1, "wrong final sample");
+    }
+    check(decoder.seek(samples));
+    check(decoder.read(frame, eof));
+    require(eof && !decoder.seek(samples + 1).ok(), "invalid EOF seek");
+    check(decoder.seek(0));
+    check(decoder.read(frame, eof));
+    require(!eof && !frame.pts_samples && frame.metadata &&
+                frame.metadata->blocks.front().block_offset_samples == 1601,
+            "rewind changed the first command");
+    request.frame_limit = 3;
+    check(decoder.open(request));
+    require(decoder.sample_count() == 6144, "frame limit ignored");
+    check(decoder.seek(6143));
+    check(decoder.read(frame, eof));
+    require(!eof && frame.frame_samples == 1, "frame limit trim");
+    check(decoder.read(frame, eof));
+    require(eof, "read beyond frame limit");
+}
 void check_checkpoints() {
     Decoder decoder;
     Decoder::CheckpointPtr point;
     require(!decoder.checkpoint(point).ok(), "checkpoint before open");
     check(decoder.open_stream());
-    require(!decoder.restore(point).ok() && !decoder.sample_count(), "invalid stream checkpoint");
+    require(!decoder.restore(point).ok() && !decoder.sample_count() && !decoder.seek(0).ok(),
+            "invalid stream operation");
     check(decoder.push_packet(packet(0, false)));
     check(decoder.checkpoint(point));
     require(!decoder.push_packet({}).ok(), "bad packet accepted");
@@ -276,6 +345,7 @@ void check_checkpoints() {
 }  // namespace
 int main() {
     try {
+        check_seek();
         check_checkpoints();
         check_matrix_history();
         check_headphones();

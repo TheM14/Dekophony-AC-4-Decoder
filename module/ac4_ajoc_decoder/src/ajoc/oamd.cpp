@@ -239,7 +239,7 @@ void alternatives(Bits& b, int count, bool lfe) {
 }  // namespace
 
 std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, MatrixParser& matrices,
-                               Mixing& mixing) {
+                               Mixing& mixing, bool expand) {
     if (s.common) common = *s.common;
     if (!s.metadata.empty()) {
         Bits header(s.metadata);
@@ -258,7 +258,7 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
         if (alternative) alternatives(b, s.inputs + s.lfe, s.lfe);
         if (b.get()) b.skip(8u * (b.var(3) + 1));
     }
-    mixing = matrices.parse(b, s.inputs, s.outputs);
+    mixing = matrices.parse(b, s.inputs, s.outputs, expand);
     bool cfg = b.get() != 0, keep = b.get() != 0;
     if (cfg) {
         b.skip(2);

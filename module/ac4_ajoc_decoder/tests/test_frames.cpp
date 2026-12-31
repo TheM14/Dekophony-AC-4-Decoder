@@ -90,8 +90,15 @@ void test(const fs::path& path, const char* refs) {
     if (input) check(stream.open_stream());
     bool drained = false;
     uint64_t pts = 0;
-    std::vector<float> first;
     audio::ObjectAudioFrame frame;
+    std::vector<float> first, tail;
+    const auto length = decoder.sample_count();
+    const auto cut = length > 4097 ? length - 4097 : 0;
+    auto collect = [&](auto& dst, uint64_t pos) {
+        for (uint32_t i = 0; i < frame.frame_samples; ++i)
+            if (pos + i >= cut)
+                for (uint32_t j = 0; j <= frame.object_count; ++j) dst.push_back(frame.plane(j)[i]);
+    };
     bool eof = false;
     std::vector<uint8_t> bytes;
     for (;;) {
@@ -128,6 +135,7 @@ void test(const fs::path& path, const char* refs) {
                     "packet/file mismatch");
         }
         if (!pts) first = frame.pcm_planar;
+        if (pts + frame.frame_samples > cut) collect(tail, pts);
         reference.compare(frame, info.lfe);
         pts += frame.frame_samples;
     }
@@ -148,7 +156,39 @@ void test(const fs::path& path, const char* refs) {
     check(decoder.restore(initial));
     check(decoder.read(frame, eof));
     require(!eof && !frame.pts_samples && frame.pcm_planar == first, "file checkpoint");
-    std::cout << std::endl;
+    check(decoder.seek(cut));
+    auto saved = decoder.stats();
+    Decoder::CheckpointPtr point;
+    check(decoder.checkpoint(point));
+    int calls = 0;
+    auto status = decoder.seek(length - 1, [&] { return ++calls == 3; });
+    require(status.code() == DEKOPHONY_ERR_CANCELLED && !decoder.seek(length + 1).ok(),
+            "failed seek status");
+    std::vector<float> result;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) check(decoder.restore(point));
+        require(!decoder.stats().samples && decoder.stats().coded_frames == saved.coded_frames,
+                "unexpected seek statistics");
+        uint64_t pos = 0;
+        std::vector<float> replay;
+        for (;;) {
+            check(decoder.read(frame, eof));
+            if (eof) break;
+            require(frame.valid() && frame.pts_samples == pos, "seek discontinuity");
+            collect(replay, cut + pos);
+            pos += frame.frame_samples;
+        }
+        require(pos == length - cut && replay.size() == tail.size(), "missing seek tail");
+        if (!pass)
+            result = std::move(replay);
+        else
+            require(replay == result, "checkpoint changed PCM");
+    }
+    double peak = 0;
+    for (size_t i = 0; i < tail.size(); ++i)
+        peak = std::max(peak, std::abs(double(tail[i]) - result[i]));
+    std::cout << " seek " << peak << std::endl;
+    require(peak < 1e-6, "seek PCM error");
 }
 }  // namespace
 int main(int argc, char** argv) {

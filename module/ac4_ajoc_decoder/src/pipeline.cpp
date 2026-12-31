@@ -16,36 +16,67 @@ void join(Planes& dest, Planes part, bool lfe) {
     }
     for (size_t i = lfe; i < part.size(); ++i) dest.push_back(std::move(part[i]));
 }
+Ints input_order(int inputs, int next, bool lfe) {
+    const int width = std::max(inputs, next);
+    Ints take(width + lfe);
+    if (next == inputs) {
+        std::iota(take.begin(), take.end(), 0);
+        return take;
+    }
+    for (int i = 0; i < width; ++i) {
+        int dest = i < next ? input_index(i, next) : i;
+        take[dest + lfe] = (i < inputs ? input_index(i, inputs) : i) + lfe;
+    }
+    return take;
+}
 }  // namespace
-Path::Path(const Stream& s, Clock clock)
-    : group(s.group),
-      slot(s.slot),
-      inputs(s.inputs),
-      outputs(s.outputs),
-      fixed(s.fixed),
-      lfe(s.lfe),
+PathSyntax::PathSyntax(const Stream& s)
+    : group(s.group), slot(s.slot), inputs(s.inputs), outputs(s.outputs), fixed(s.fixed), lfe(s.lfe) {}
+
+void PathSyntax::advance(const Control& control, int next, int64_t frame, Clock clock) {
+    for (const auto& p : control.matrix.points)
+        if (p.slot < clock.slots()) last_matrix = frame;
+    // Count envelopes in packet order, ahead of the delayed synthesis queue.
+    // A width change is legal only on the one-control clock. The last old
+    // envelope has already advanced its generators before the permutation.
+    phases.resize(std::max(inputs, next) + lfe);
+    if (next != inputs) {
+        auto take = input_order(inputs, next, lfe);
+        auto old = phases;
+        for (size_t i = 0; i < take.size(); ++i) phases[i] = old[take[i]];
+    }
+    for (size_t i = 0; i < control.spx.channels.size(); ++i) {
+        const auto& e = control.spx.channels[i];
+        const int slots = e.borders.back() - e.borders.front();
+        auto& p = phases[i + lfe];
+        // TIC suppresses the write, but both clocks still run.
+        p.noise = ((e.reset ? 0 : p.noise) + slots * (e.grid->z - e.grid->x)) % 512;
+        p.sine = (p.sine + slots) % 4;
+    }
+}
+Path::Path(PathSyntax state, Clock clock)
+    : PathSyntax(std::move(state)),
       cores(inputs + lfe),
       generators(inputs + lfe),
       past(inputs + lfe, Subbands(clock.history())),
       queue(clock.controls()),
       synthesis(outputs + lfe) {}
 
+void Path::prime() {
+    generators.resize(phases.size());
+    for (size_t i = 0; i < phases.size(); ++i) {
+        generators[i].noise = phases[i].noise;
+        generators[i].sine = phases[i].sine;
+    }
+}
 Planes Path::process(const Options& options, Clock clock, const CoreFrame* core, Control control,
                      int next, SubbandBuffers& buffers) {
     int width = std::max(inputs, next) + lfe;
     cores.resize(width);
     generators.resize(width);
     if (int(past.size()) < width) past.resize(width, Subbands(clock.history()));
-    Ints take(width);
-    std::iota(take.begin(), take.end(), 0);
-    if (next != inputs) {
-        // Scatter new analysis into the previous physical order so that the
-        // delayed interval is consumed with the old matrices, including retired columns.
-        for (int i = 0; i < width - lfe; ++i) {
-            int dest = i < next ? input_index(i, next) : i;
-            take[dest + lfe] = (i < inputs ? input_index(i, inputs) : i) + lfe;
-        }
-    }
+    // Scatter analysis into the old physical order until its delayed matrix is consumed.
+    auto take = input_order(inputs, next, lfe);
     auto& q = buffers.analysis;
     if (int(q.size()) < width) q.resize(width);
     for (int i = 0; i < width; ++i) {
@@ -102,7 +133,22 @@ Planes Path::process(const Options& options, Clock clock, const CoreFrame* core,
         pcm.push_back(synthesis[i].process(valid ? buffers.objects[i] : silence, ready.gain));
     return pcm;
 }
-Packet Pipeline::decode(Bytes payload) {
+Restart Pipeline::restart() const {
+    Restart state;
+    state.levels = levels;
+    for (const auto& path : paths) state.paths.push_back(path);
+    return state;
+}
+void Pipeline::resume(const Restart& state, int64_t frame) {
+    frames = frame;
+    levels = state.levels;
+    for (const auto& path : state.paths) {
+        paths.emplace_back(path, clock);
+        objects += path.outputs;
+        lfe |= path.lfe;
+    }
+}
+Packet Pipeline::decode(Bytes payload, bool scan) {
     auto info = parse_toc(payload, levels, options.target_level);
     if (!frames) {
         clock = info.clock;
@@ -116,7 +162,7 @@ Packet Pipeline::decode(Bytes payload) {
             "A-JOC geometry changed");
     dialnorm = info.dialnorm;
     Packet packet;
-    packet.pcm.emplace_back(clock.length);
+    if (!scan) packet.pcm.emplace_back(clock.length);
     for (size_t i = 0; i < paths.size(); ++i) {
         auto& path = paths[i];
         auto& s = info.streams[i];
@@ -134,10 +180,17 @@ Packet Pipeline::decode(Bytes payload) {
         Control control;
         control.spx = path.spx.parse(b, core, clock, s, options.model);
         control.gain = s.gain;
-        packet.metadata.push_back(path.oamd.parse(b, s, info.alternative, path.matrices, control.matrix));
+        packet.metadata.push_back(
+            path.oamd.parse(b, s, info.alternative, path.matrices, control.matrix, !scan));
         bool skip = options.skip_first_frame && !frames;
-        auto pcm = path.process(options, clock, skip ? nullptr : &core,
-                                skip ? Control{} : std::move(control), s.inputs, buffers);
+        if (skip) control = {};
+        path.advance(control, s.inputs, frames, clock);
+        if (scan) {
+            path.inputs = s.inputs;
+            continue;
+        }
+        auto pcm = path.process(options, clock, skip ? nullptr : &core, std::move(control), s.inputs,
+                                buffers);
         join(packet.pcm, std::move(pcm), s.lfe);
     }
     ++frames;

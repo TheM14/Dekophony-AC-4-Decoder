@@ -12,6 +12,7 @@ class Timeline {
 public:
     int64_t start = 0, end = INT64_MAX;
     std::deque<audio::ObjectAudioFrame> output;
+    void restart(const Pipeline& decoder);
     void accept(const Pipeline& decoder, Packet packet);
     void finish(const Pipeline& decoder, Planes tail);
 

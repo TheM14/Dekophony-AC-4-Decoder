@@ -177,11 +177,13 @@ public:
     void seek(const Input::Position& position) override {
         static_cast<FilePosition&>(*this) = static_cast<const FilePosition&>(position);
     }
-    uint64_t remaining_packets(uint64_t limit) const override {
+    uint64_t remaining_packets(uint64_t limit, const std::function<bool()>& cancelled) const override {
         if (!raw) return std::min<uint64_t>(limit, count);
         auto cursor = raw;
         uint64_t n = 0;
         while (n < limit && cursor.left()) {
+            if (!(n % 64) && cancelled)
+                require(!cancelled(), "seek cancelled", DEKOPHONY_ERR_CANCELLED);
             take_sync_frame(cursor);
             ++n;
         }

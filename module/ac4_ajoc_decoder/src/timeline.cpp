@@ -51,6 +51,13 @@ Event Motion::at(int64_t sample) const {
         result.states[j] = interpolate(from.states[j], to.states[j], f);
     return result;
 }
+void Timeline::restart(const Pipeline& decoder) {
+    // Keep the absolute filter and resampling clocks. Only the delivered
+    // timeline is rebased at the requested presentation sample.
+    next_frame_ = decoder.frames;
+    received_ = next_frame_ * decoder.clock.length;
+    base_ = std::max<int64_t>(0, received_ - decoder.trim());
+}
 void Timeline::accept(const Pipeline& decoder, Packet packet) {
     const auto clock = decoder.clock;
     if (start + delivered_ >= end) return;

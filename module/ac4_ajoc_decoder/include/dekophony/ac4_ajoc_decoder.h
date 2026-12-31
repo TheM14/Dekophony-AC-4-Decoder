@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -46,6 +47,10 @@ public:
     uint64_t packet_count() const;
     // Presentation length at 48 kHz after MP4 edits and frame_limit. Zero if unknown.
     uint64_t sample_count() const;
+    // Seek on the edited file timeline. The next read starts at local PTS
+    // zero. Seeking to sample_count() selects EOF. Returning true from
+    // cancelled aborts the seek without changing playback.
+    Status seek(uint64_t sample, const std::function<bool()>& cancelled = {});
     Status read(audio::ObjectAudioFrame& frame, bool& eof);
     // A packet is one raw_ac4_frame, without the sync header or CRC.
     Status open_stream(const Options& options = {});

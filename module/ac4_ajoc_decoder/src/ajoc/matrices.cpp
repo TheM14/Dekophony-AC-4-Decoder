@@ -16,7 +16,7 @@ void Target::project(int inputs, int outputs, int count) {
             }
         }
 }
-Mixing MatrixParser::parse(Bits& b, int inputs, int outputs) {
+Mixing MatrixParser::parse(Bits& b, int inputs, int outputs, bool expand) {
     Mixing m;
     m.inputs = inputs;
     m.objects = outputs;
@@ -36,6 +36,7 @@ Mixing MatrixParser::parse(Bits& b, int inputs, int outputs) {
     for (auto& p : m.points) {
         p.slot = b.get(5);
         p.duration = 1 + b.get(6);
+        if (!expand) continue;
         p.dry.resize(outputs * inputs);
         p.wet.resize(outputs * count);
     }
@@ -81,6 +82,7 @@ Mixing MatrixParser::parse(Bits& b, int inputs, int outputs) {
                     require(v >= 0 && v <= 2 * zero, "A-JOC coefficient out of range");
                     values[j] = v;
                 }
+                if (!expand) continue;
                 auto& gains = wet ? point.wet[i * count + r - inputs] : point.dry[i * inputs + r];
                 for (int k = 0; k < 64; ++k) {
                     int band = tables::parameter_band[64 * obj.code + k];
@@ -90,7 +92,8 @@ Mixing MatrixParser::parse(Bits& b, int inputs, int outputs) {
             if (!t && points == 2) first[i] = rows;
         }
     }
-    for (auto& p : m.points) p.project(inputs, outputs, count);
+    if (expand)
+        for (auto& p : m.points) p.project(inputs, outputs, count);
     return m;
 }
 }  // namespace dekophony::ac4::detail

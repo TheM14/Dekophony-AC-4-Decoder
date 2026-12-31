@@ -66,6 +66,37 @@ void check_clock(int index, int n) {
     for (int i = 0; i < 9; ++i)
         require(std::abs(pcm[step - 4 + i] - expected[i]) < 4e-8, "polyphase boundary");
 }
+void check_restart(int index, int n) {
+    auto p = programme(index, n);
+    const int64_t cut = p.clock.sample(9 * n) + 73;
+    auto decode = [&](int first) {
+        p.frames = first;
+        Timeline timeline;
+        timeline.start = cut;
+        timeline.restart(p);
+        auto data = [&](int size) {
+            Planes a(2, Reals(size));
+            for (int i = 0; i < size; ++i) a[1][i] = (p.frames * n + i) % 107 / 128.;
+            return a;
+        };
+        while (p.frames < 12) {
+            Packet packet;
+            packet.pcm = data(n);
+            ++p.frames;
+            timeline.accept(p, std::move(packet));
+        }
+        timeline.finish(p, data(p.trim()));
+        std::vector<float> result;
+        for (const auto& frame : timeline.output) {
+            require(frame.pts_samples == result.size(), "restart sample clock");
+            result.insert(result.end(), frame.plane(1), frame.plane(1) + frame.frame_samples);
+        }
+        require(int64_t(result.size()) == p.clock.sample(12 * n) - cut, "restart length");
+        return result;
+    };
+    auto reference = decode(0);
+    require(reference == decode(4), "restart shifted the resampling phase");
+}
 void check_binaural_clock(int64_t start) {
     using Mode = dekophony::audio::BinauralMode;
     auto p = programme(13, 2048);
@@ -154,7 +185,10 @@ int main() {
     try {
         constexpr int sizes[] = {1920, 1920, 2048, 1536, 1536, 960, 960,
                                  1024, 768,  768,  512,  384,  384, 2048};
-        for (int rate = 0; rate < 14; ++rate) check_clock(rate, sizes[rate]);
+        for (int rate = 0; rate < 14; ++rate) {
+            check_clock(rate, sizes[rate]);
+            check_restart(rate, sizes[rate]);
+        }
         check_edit();
         check_binaural_clock(0);
         check_binaural_clock(2048);
