@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md)
 
+## v1.0.2
+
+**The decoder can now build a seek index in the background during playback.** Players can enable this feature to reduce the wait for the first long seek. It is available in both the C++ module and the shared library C API and is off by default. CLI usage is unchanged.
+
+- When playing a raw stream or an MP4 file, players can query the indexed range in 48 kHz samples. Seeks reuse available entries without waiting for the full scan to finish.
+- Foreground reads and seeks take priority. Players can cancel the background scan at any time and resume it later. The session retains the entries built so far.
+- Seeking within the indexed range of a raw stream skips the scan of the remaining sync headers, even if the player has yet to query the programme length.
+
 ## v1.0.1
 
 **The decoder now supports sample-accurate seeking and state restoration.** Both features are available in the C++ module and the shared library C API. CLI usage is unchanged.
