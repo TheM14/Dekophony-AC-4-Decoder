@@ -50,7 +50,7 @@ Plane 0 is reserved for low-frequency effects (LFE). With 15 and 20 full-band ob
 Consider one slot and subband on one path. Let $I$ count full-band inputs, $O$ full-band outputs and $J$ decorrelation branches. The input is $X\in\mathbb C^I$ and the output is $Y\in\mathbb C^O$. The dry matrix $D$ maps inputs directly to objects. The projection $P$ feeds the branches and the mixing matrix $W$ distributes their outputs. Writing the stateful branch operations as $\mathcal D$ gives
 
 $$
-Y=DX+W\,\mathcal D(PX),\qquad
+Y=DX+W\thinspace\mathcal D(PX),\qquad
 D\in\mathbb R^{O\times I},\quad
 P\in\mathbb R^{J\times I},\quad
 W\in\mathbb R^{O\times J}.
@@ -109,7 +109,7 @@ The [ASF decoder](../src/core/asf.cpp) reads codebook indices and run lengths by
 The first nonzero band uses an eight-bit scale factor $s$. Each following nonzero band adds the symbol from book 0 minus 60 to $s$. For signed quantized lines $q_k$, the reconstructed coefficients $C_k$ and mean band power $E$ are
 
 $$
-C_k=\operatorname{sgn}(q_k)|q_k|^{4/3}\,2^{(s-100)/4},
+C_k=\operatorname{sgn}(q_k)|q_k|^{4/3}\thinspace 2^{(s-100)/4},
 \qquad E=\frac{1}{|\mathcal B|}\sum_{k\in\mathcal B} C_k^2 .
 $$
 
@@ -134,7 +134,7 @@ The denominator remains $L$. Both $(L,M)=(2048,32)$ and $(1024,64)$ give $n=1024
 Adjacent windows align at their centers. The overlap width $m$ is the smaller of the two actual spectral lengths. Let $R=64m/M$ be the full-rate overlap width and $I_0$ the modified Bessel function of order zero. The Kaiser kernel and the rising half of the Kaiser–Bessel derived (KBD) window are
 
 $$
-K_i=I_0\!\left(\pi\alpha\sqrt{1-(2i/R-1)^2}\right),\qquad
+K_i=I_0\negthinspace\left(\pi\alpha\sqrt{1-(2i/R-1)^2}\right),\qquad
 w_j=\sqrt{\frac{\sum_{i=0}^{j} K_i}{\sum_{i=0}^{R'} K_i}},
 \qquad 0\le j<R .
 $$
@@ -155,7 +155,7 @@ The right half of the current window remains available for the next overlap. Thi
 
 ### 4.1 Choosing the analysis bandwidth
 
-The adaptive core selects $M\in\{16,32,48,64\}$ for full-band inputs and 8 for LFE. `--core-mode full` fixes $M=64$. Analysis consumes $M$ samples per slot. Synthesis always delivers 64.
+The adaptive core selects $M\in\lbrace 16,32,48,64\rbrace$ for full-band inputs and 8 for LFE. `--core-mode full` fixes $M=64$. Analysis consumes $M$ samples per slot. Synthesis always delivers 64.
 
 The decoder scales the occupied line count of each short window to the longest window and takes the maximum over these counts and the A-SPX crossover requirement. It raises the rate immediately when the current bandwidth is insufficient. A lower candidate must persist before the decoder switches down, preventing repeated changes near a threshold. Each transition interpolates the overlap, QMF history and PCM delay line separately. For old length $n_0$ and new length $n_1$, output index $i$ corresponds to the old coordinate
 
@@ -207,7 +207,7 @@ With independent companding the gain is $2^{20/13}\ell^{7/13}$. Interval averagi
 
 ### 5.2 Second-order complex prediction
 
-Scale the companded low bands to $L_{t,p}=32768Q_{t,p}$. For source band $p$, sample every other slot to form columns $x,y,z$ from $L_{t,p},L_{t-2,p},L_{t-4,p}$. History supplies the four preceding slots. Seek complex $a,b$ minimizing $\|x+ay+bz\|^2$. With inner product $\langle x,y\rangle=\sum_t x_t\overline{y_t}$, first eliminate the direction of $y$.
+Scale the companded low bands to $L_{t,p}=32768Q_{t,p}$. For source band $p$, sample every other slot to form columns $x,y,z$ from $L_{t,p},L_{t-2,p},L_{t-4,p}$. History supplies the four preceding slots. Seek complex $a,b$ minimizing $\lVert x+ay+bz\rVert^2$. With inner product $\langle x,y\rangle=\sum_t x_t\overline{y_t}$, first eliminate the direction of $y$.
 
 $$
 u=x-y\frac{\langle x,y\rangle}{\langle y,y\rangle},\qquad
@@ -221,7 +221,7 @@ b=-\frac{\langle u,v\rangle}{\langle v,v\rangle},\qquad
 a=-\frac{\langle x,y\rangle+b\langle z,y\rangle}{\langle y,y\rangle}.
 $$
 
-This avoids subtracting nearly equal covariance products for narrowband signals. When $y=0$, omit the projection and set $a=0$. For column length $n$ and double-precision machine epsilon $\epsilon$, set $b=0$ if $\|v\|^2\le(n\epsilon)^2\max(\|y\|^2,\|z\|^2)$. If either coefficient reaches magnitude 4, discard both.
+This avoids subtracting nearly equal covariance products for narrowband signals. When $y=0$, omit the projection and set $a=0$. For column length $n$ and double-precision machine epsilon $\epsilon$, set $b=0$ if $\lVert v\rVert^2\le(n\epsilon)^2\max(\lVert y\rVert^2,\lVert z\rVert^2)$. If either coefficient reaches magnitude 4, discard both.
 
 The previous and current inverse filtering modes select a target $c$. A falling value gives $\gamma=(3c+\gamma_{\rm old})/4$ and a rising one gives $\gamma=(29c+3\gamma_{\rm old})/32$. Values below $1/64$ become zero. Target band $k$ mapped to source $p$ receives
 
@@ -234,7 +234,7 @@ Unmapped bands start at zero. Each source band needs only one set of predictor c
 
 ### 5.3 Power allocation and amplitude synthesis
 
-Within one envelope compute $\widehat E_k=\operatorname{mean}_t|H_{t,k}|^2$. When frequency interpolation is disabled, bands in a group share the group mean estimate. For target power $P_k$ and noise ratio $r_k$, the signal and noise budgets are
+Within one envelope compute $\widehat E_k=\operatorname{mean}\nolimits_{t}\lvert H_{t,k}\rvert^2$. When frequency interpolation is disabled, bands in a group share the group mean estimate. For target power $P_k$ and noise ratio $r_k$, the signal and noise budgets are
 
 $$
 T_k=\frac{P_k}{1+r_k},\qquad N_k=r_kT_k .
@@ -254,7 +254,7 @@ $$
 Each limiter region has budget $P=\sum P_k$ and estimate $E=\sum\widehat E_k$. Let $\lambda$ equal 1 with limiting enabled and 32768 otherwise. The ceiling is $C=\min(2^{33},1.41254^2\lambda P/E)$, or $2^{33}$ for $E=0$. Write $G'_k=\min(G_k,C)$ and $\eta_k=G'_k/G_k$, taking $\eta_k=1$ for $G_k=0$. The compensation factor is
 
 $$
-b_{\rm env}=\min\left(1.584893192^2,\,
+b_{\rm env}=\min\left(1.584893192^2,\thinspace
 \frac{P}{0.5+\sum_k(\widehat E_kG'_k+S_k+\eta_kR_k)}\right).
 $$
 
@@ -346,7 +346,7 @@ To limit transient spreading, each branch tracks input energy in 15 parameter ba
 
 $$
 \begin{aligned}
-p_t&=\max(0.76592833836465\,p_{t-1},e_t),\\
+p_t&=\max(0.76592833836465\thinspace p_{t-1},e_t),\\
 s_t&=0.75s_{t-1}+0.25e_t,\\
 d_t&=0.75d_{t-1}+0.25(p_t-e_t).
 \end{aligned}
@@ -390,7 +390,7 @@ $$
 A circular buffer retains ten rows. Even delays use the first half of a row and odd delays the second. Weighting by the prototype from Section 4 produces 64 samples per slot.
 
 $$
-y_{64t+r}=\sum_{j=0}^{9}w_{64j+r}\,v_{t-j,64(j\bmod 2)+r},
+y_{64t+r}=\sum_{j=0}^{9}w_{64j+r}\thinspace v_{t-j,64(j\bmod 2)+r},
 \qquad 0\le r<64 .
 $$
 
