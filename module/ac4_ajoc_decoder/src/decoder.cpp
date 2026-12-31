@@ -119,7 +119,10 @@ struct Decoder::State {
     }
     void seek(Playback& to, uint64_t sample, const Cancel& cancelled) {
         poll(cancelled);
-        const auto packets = count(cancelled);
+        // A published boundary proves that all earlier samples exist. Only
+        // count raw sync headers when we still need to check the end point.
+        auto packets = index.published();
+        if (sample >= length(packets)) packets = count(cancelled);
         const auto size = length(packets);
         require(size && sample <= size, "sample outside presentation", DEKOPHONY_ERR_INVALID_ARGUMENT);
         const int64_t start = source->start + int64_t(sample);

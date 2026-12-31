@@ -37,6 +37,7 @@ public:
     Status start(const Input& input, Options options, Clock clock, uint64_t limit);
     void cancel();
     IndexProgress progress() const;
+    uint64_t published() const { return uint64_t(published_.load()); }
     uint64_t total() const { return total_.load(); }
     void set_total(uint64_t packets) { total_.store(packets); }
     void remember(const Input& input, const Pipeline& pipeline);

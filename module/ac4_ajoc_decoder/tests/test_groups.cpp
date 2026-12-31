@@ -291,10 +291,13 @@ void check_background(const DecodeRequest& request, uint64_t packets) {
     decoder.cancel_background_index();
     auto partial = wait_for_index(decoder);
     require((partial.state == IndexState::Cancelled || partial.state == IndexState::Complete) &&
-                partial.indexed_packets >= progress.indexed_packets && decoder.packet_count() == packets,
+                partial.indexed_packets >= progress.indexed_packets,
             "published index was discarded");
     int polls = 0;
     check(decoder.seek(partial.indexed_samples - 1, [&] { return ++polls > 200; }));
+    require(decoder.index_progress().total_packets == partial.total_packets,
+            "covered seek counted the raw suffix");
+    require(decoder.packet_count() == packets, "wrong duration after partial seek");
     dekophony::audio::ObjectAudioFrame frame;
     bool eof = false;
     check(decoder.read(frame, eof));
@@ -412,6 +415,9 @@ void check_seek() {
             "missing background error");
     check(decoder.read(frame, eof));
     require(!eof && frame.valid() && !frame.pts_samples, "worker failure stopped playback");
+    check(decoder.seek(2048 + 137));
+    check(decoder.read(frame, eof));
+    require(!eof && frame.valid() && !frame.pts_samples, "corrupt suffix prevented covered seek");
 }
 void check_checkpoints() {
     Decoder decoder;

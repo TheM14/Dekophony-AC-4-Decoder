@@ -69,7 +69,7 @@ void SeekIndex::cancel() {
 IndexProgress SeekIndex::progress() const {
     std::lock_guard lock(control_);
     const auto total = total_.load();
-    const auto indexed = state_ == IndexState::Complete ? total : uint64_t(published_.load());
+    const auto indexed = state_ == IndexState::Complete ? total : published();
     return {state_, indexed, total, 0, error_};
 }
 
