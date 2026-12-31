@@ -8,6 +8,9 @@ using dekophony::Status;
 using dekophony::module_api::invalid;
 using dekophony::module_api::invoke;
 
+struct dekophony_ac4_checkpoint {
+    dekophony::ac4::Decoder::CheckpointPtr value;
+};
 struct dekophony_ac4_decoder {
     dekophony::ac4::Decoder impl;
     dekophony::audio::ObjectAudioFrame frame;
@@ -53,6 +56,43 @@ int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_read(dekophony_ac4_decoder* decoder,
         *eof = done;
         return done || !status.ok() ? status : decoder->publish(*frame);
     });
+}
+int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_sample_count(const dekophony_ac4_decoder* decoder,
+                                                       uint64_t* samples) {
+    return invoke([&] {
+        if (!decoder || !samples) return invalid("missing decoder or sample count");
+        *samples = decoder->impl.sample_count();
+        return Status::success();
+    });
+}
+int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_seek(dekophony_ac4_decoder* decoder, uint64_t sample,
+                                               dekophony_ac4_cancel_fn cancelled, void* user) {
+    return invoke([&] {
+        if (!decoder) return invalid("missing decoder");
+        if (!cancelled) return decoder->impl.seek(sample);
+        return decoder->impl.seek(sample, [&] { return cancelled(user) != 0; });
+    });
+}
+int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_checkpoint(const dekophony_ac4_decoder* decoder,
+                                                     dekophony_ac4_checkpoint** out) {
+    return invoke([&] {
+        if (!decoder || !out) return invalid("missing decoder or checkpoint output");
+        *out = nullptr;
+        auto point = std::make_unique<dekophony_ac4_checkpoint>();
+        auto status = decoder->impl.checkpoint(point->value);
+        if (status.ok()) *out = point.release();
+        return status;
+    });
+}
+int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_restore(dekophony_ac4_decoder* decoder,
+                                                  const dekophony_ac4_checkpoint* point) {
+    return invoke([&] {
+        if (!decoder || !point) return invalid("missing decoder or checkpoint");
+        return decoder->impl.restore(point->value);
+    });
+}
+void DEKOPHONY_CALL dekophony_ac4_ajoc_checkpoint_destroy(dekophony_ac4_checkpoint* point) {
+    delete point;
 }
 int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_push(dekophony_ac4_decoder* decoder, const uint8_t* packet,
                                                uint32_t bytes) {

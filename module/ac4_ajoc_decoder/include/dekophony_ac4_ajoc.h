@@ -19,6 +19,8 @@ extern "C" {
 #define DEKOPHONY_AC4_AJOC_ABI_VERSION 1u
 
 typedef struct dekophony_ac4_decoder dekophony_ac4_decoder;
+typedef struct dekophony_ac4_checkpoint dekophony_ac4_checkpoint;
+typedef uint32_t (DEKOPHONY_CALL *dekophony_ac4_cancel_fn)(void* user);
 
 DEKOPHONY_AC4_AJOC_API uint32_t DEKOPHONY_CALL dekophony_ac4_ajoc_abi_version(void);
 DEKOPHONY_AC4_AJOC_API const char* DEKOPHONY_CALL dekophony_ac4_ajoc_last_error(const char** stage);
@@ -33,6 +35,23 @@ DEKOPHONY_AC4_AJOC_API void DEKOPHONY_CALL dekophony_ac4_ajoc_destroy(dekophony_
  * Frames from read and pull remain valid until the next read, pull or destroy. */
 DEKOPHONY_AC4_AJOC_API int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_read(
     dekophony_ac4_decoder* decoder, dekophony_object_frame* frame, uint32_t* eof);
+
+/* File positions are 48 kHz presentation samples after edits. Seeking to
+ * the length selects EOF. The next frame starts at local PTS zero.
+ * A nonzero result from the optional callback cancels without moving playback. */
+DEKOPHONY_AC4_AJOC_API int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_sample_count(
+    const dekophony_ac4_decoder* decoder, uint64_t* samples);
+DEKOPHONY_AC4_AJOC_API int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_seek(
+    dekophony_ac4_decoder* decoder, uint64_t sample, dekophony_ac4_cancel_fn cancelled, void* user);
+
+/* File or packet input. A checkpoint belongs to one decoder and may be
+ * restored repeatedly. The caller owns the handle and must destroy it. */
+DEKOPHONY_AC4_AJOC_API int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_checkpoint(
+    const dekophony_ac4_decoder* decoder, dekophony_ac4_checkpoint** out);
+DEKOPHONY_AC4_AJOC_API int32_t DEKOPHONY_CALL dekophony_ac4_ajoc_restore(
+    dekophony_ac4_decoder* decoder, const dekophony_ac4_checkpoint* point);
+DEKOPHONY_AC4_AJOC_API void DEKOPHONY_CALL dekophony_ac4_ajoc_checkpoint_destroy(
+    dekophony_ac4_checkpoint* point);
 
 /* Push one raw_ac4_frame without sync header or CRC. Pull while ready after
  * each packet. Call finish once, then drain all remaining frames. */

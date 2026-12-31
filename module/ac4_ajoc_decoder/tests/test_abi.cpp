@@ -1,6 +1,7 @@
 #include "dekophony_ac4_ajoc.h"
 #include <cstdio>
 #include <memory>
+#include <vector>
 
 #define CHECK(x)                                                                                      \
     do {                                                                                              \
@@ -9,6 +10,9 @@
             return 1;                                                                                 \
         }                                                                                             \
     } while (0)
+static uint32_t DEKOPHONY_CALL cancel(void* user) {
+    return ++*static_cast<uint32_t*>(user) == 2;
+}
 int main(int argc, char** argv) {
     CHECK(dekophony_ac4_ajoc_abi_version() == DEKOPHONY_AC4_AJOC_ABI_VERSION);
     dekophony_ac4_decoder* d = nullptr;
@@ -20,9 +24,17 @@ int main(int argc, char** argv) {
     dekophony_object_frame frame{};
     CHECK(dekophony_ac4_ajoc_pull(d, &frame) == DEKOPHONY_ERR_STATE);
     CHECK(dekophony_ac4_ajoc_push(d, nullptr, 1) == DEKOPHONY_ERR_INVALID_ARGUMENT);
+    uint64_t length = 1;
+    CHECK(!dekophony_ac4_ajoc_sample_count(d, &length) && !length);
+    CHECK(dekophony_ac4_ajoc_seek(d, 0, nullptr, nullptr) == DEKOPHONY_ERR_STATE);
+    CHECK(dekophony_ac4_ajoc_restore(d, nullptr) == DEKOPHONY_ERR_INVALID_ARGUMENT);
+    dekophony_ac4_checkpoint* point = nullptr;
+    CHECK(!dekophony_ac4_ajoc_checkpoint(d, &point) && point);
     uint8_t truncated[] = {0x80, 0x00};
     CHECK(dekophony_ac4_ajoc_push(d, truncated, 2) != DEKOPHONY_OK);
     CHECK(dekophony_ac4_ajoc_finish(d) != DEKOPHONY_OK);
+    CHECK(!dekophony_ac4_ajoc_restore(d, point));
+    dekophony_ac4_ajoc_checkpoint_destroy(point);
     dekophony_ac4_ajoc_destroy(d);
     if (argc < 2) return 0;
     CHECK(!dekophony_ac4_ajoc_create(argv[1], 0, &d));
@@ -45,4 +57,19 @@ int main(int argc, char** argv) {
         }
     }
     CHECK(pts && updates && modes && !frame.pcm_planar);
+    CHECK(!dekophony_ac4_ajoc_sample_count(d, &length) && length == pts);
+    CHECK(!dekophony_ac4_ajoc_seek(d, length - 1, nullptr, nullptr));
+    CHECK(!dekophony_ac4_ajoc_checkpoint(d, &point));
+    std::unique_ptr<dekophony_ac4_checkpoint, decltype(&dekophony_ac4_ajoc_checkpoint_destroy)> saved(
+        point, dekophony_ac4_ajoc_checkpoint_destroy);
+    uint32_t calls = 0;
+    CHECK(dekophony_ac4_ajoc_seek(d, 0, cancel, &calls) == DEKOPHONY_ERR_CANCELLED);
+    CHECK(!dekophony_ac4_ajoc_read(d, &frame, &eof) && !eof && frame.frame_samples == 1);
+    CHECK(!frame.pts_samples && !dekophony_object_frame_validate(&frame));
+    std::vector<float> last(frame.pcm_planar, frame.pcm_planar + frame.pcm_count);
+    CHECK(!dekophony_ac4_ajoc_seek(d, length, nullptr, nullptr));
+    CHECK(!dekophony_ac4_ajoc_read(d, &frame, &eof) && eof);
+    CHECK(!dekophony_ac4_ajoc_restore(d, saved.get()));
+    CHECK(!dekophony_ac4_ajoc_read(d, &frame, &eof) && !eof);
+    CHECK(std::vector<float>(frame.pcm_planar, frame.pcm_planar + frame.pcm_count) == last);
 }
