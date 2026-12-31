@@ -1,6 +1,6 @@
 # AC-4 A-JOC Decoder
 
-[简体中文](README.md) · [Standalone build](#standalone-build) · [Minimal example](#minimal-example) · [Decoder session](#decoder-session-and-call-order) · [Random access](#random-access-and-checkpoints) · [Object audio frames](#object-audio-frames) · [Shared library](#shared-library-session) · [Mathematical model](docs/ac4-ajoc-decoder-math.en.md) ([中文](docs/ac4-ajoc-decoder-math.md))
+[简体中文](README.md) · [Standalone build](#standalone-build) · [Minimal example](#minimal-example) · [Decoder session](#decoder-session-and-call-order) · [Random access](#random-access-and-checkpoints) · [Background indexing](#background-indexing) · [Object audio frames](#object-audio-frames) · [Shared library](#shared-library-session) · [Mathematical model](docs/ac4-ajoc-decoder-math.en.md) ([中文](docs/ac4-ajoc-decoder-math.md))
 
 [`dekophony::ac4::Decoder`](include/dekophony/ac4_ajoc_decoder.h) reconstructs [object audio frames](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.en.md) from 48 kHz AC-4 A-JOC Level 3 and Level 4 streams. It accepts files or consecutive packets and returns planar float32 PCM, spatial OAMD and per-object binaural modes. Processing uses double precision. The defaults keep all 64 subbands, use strict all-pass filters and leave peaks unclipped.
 
@@ -70,6 +70,30 @@ For files, `sample_count()` returns the length in 48 kHz samples after MP4 edits
 - **Renderer pre-roll** Seek before the target and round the start down to a renderer block boundary. A multiple of 512 samples works for both the current speaker and Rosella backends. After a successful seek, reset the renderer and submit frames from local time zero. Discard pre-roll by counting actual output samples, keeping the remainder of the block that crosses the target.
 - **Exact restore** Declare `Decoder::CheckpointPtr point` and call `checkpoint(point)` to save filter state, the timeline and pending frames. Call `restore(point)` repeatedly within the same open session. In packet mode drain pending frames first, then submit the next packet at index `stats().coded_frames`. The caller owns the checkpoint. External renderer state is separate.
 
+### Background indexing
+
+Background indexing is off by default and available only for file input. After delivering the first frame, call `decoder.start_background_index()` once on the playback session. Check the returned status. Playback can continue if startup fails. Keep the same session open for seeks and continue reading while the index builds.
+
+- **Progress** `index_progress()` performs no file I/O. The covered range is `[0, indexed_samples)` in 48 kHz samples after edits. Both `indexed_packets` and `total_packets` count coded packets. For raw streams the total stays zero until a count or the end of the scan. Polling progress requires no call to `sample_count()`. Sequential reads and foreground seeks can advance the index even while the worker is `Idle`.
+- **Scrubbing** Call `seek` directly on the decode thread with the renderer pre-roll described above. Covered targets reuse the index immediately and still require filter warm-up. Beyond the covered range, the foreground parses the gap, so an early long jump may still take time. When scrubbing, cancel superseded seeks by request number. Later seeks reuse the entries built so far.
+- **Stopping and resuming** `cancel_background_index()` signals the worker asynchronously and preserves published entries. It is independent of the `seek` cancellation callback. Starting while `Cancelling` returns `DEKOPHONY_ERR_STATE`. Start again after the state changes to `Cancelled` to resume. Starting while `Building` or `Complete` succeeds without starting another scan. On `Failed`, inspect the progress field `error`. Playback can continue and the scan can be retried.
+
+Here `first_sample` is the aligned pre-roll position. The player updates the atomic counter `latest` for every new request and queues the corresponding `request_id` with that request. Reset the renderer only after a successful seek.
+
+```cpp
+#include <atomic>
+#include "dekophony/ac4_ajoc_decoder.h"
+
+dekophony::Status seek_for_playback(dekophony::ac4::Decoder& decoder, uint64_t first_sample,
+                                    const std::atomic<uint64_t>& latest, uint64_t request_id) {
+    return decoder.seek(first_sample, [&] { return latest.load() != request_id; });
+}
+```
+
+The three indexing calls may overlap `read` or `seek`. Serialize foreground decoding and seeking. Give open, close and destruction exclusive access to the session. Keep the source file unchanged. Both `close` and destruction stop and join the worker.
+
+The [worker](src/seek_index.cpp) has its own file handle and parser state. It yields to foreground reads and seeks at packet boundaries, paces batches by processing time and bytes read and parses recovery parameters without synthesizing PCM. Both readers share up to 128 entries in memory. The spacing grows for long programmes. Closing the file releases the index.
+
 ### Supported input
 
 The [bitstream parser](src/toc.cpp) selects the first presentation of a version 2 bitstream. It supports multiple A-JOC groups and shared OAMD. All groups must carry A-JOC. The output layout and frame rate must remain constant. Channel-based AC-4, IMS, HSF and sample rate multipliers are unsupported.
@@ -102,6 +126,8 @@ The shared scene uses the first applicable program trim and stores up to 16 per-
 The standalone install places the matching C headers in `build/stage-module/include/`. The [C API](include/dekophony_ac4_ajoc.h) of `dekophony_ac4_ajoc` uses decoder ABI 1. Pass a file path to `dekophony_ac4_ajoc_create` for `read`, or `NULL` for `push`, `ready`, `pull` and `finish`. Release the session with `destroy`. `dekophony_ac4_ajoc_last_error` reports the error and stage for the current thread.
 
 Use `dekophony_ac4_ajoc_sample_count` and `dekophony_ac4_ajoc_seek` for files. The cancellation callback may be `NULL`. A nonzero return requests cancellation. For either input mode, save state with `dekophony_ac4_ajoc_checkpoint`, restore it with `dekophony_ac4_ajoc_restore` and release the handle with `dekophony_ac4_ajoc_checkpoint_destroy`.
+
+Use `dekophony_ac4_ajoc_start_background_index`, `dekophony_ac4_ajoc_index_progress` and `dekophony_ac4_ajoc_cancel_background_index` for background indexing. After a successful query, inspect `dekophony_ac4_index_progress.state` and read `error` on `DEKOPHONY_AC4_INDEX_FAILED`. These additional ABI 1 symbols require a matching shared library.
 
 The [object frame ABI (Chinese)](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio-abi.md) is versioned independently. Check `dekophony_object_frame.abi_version` on every frame. Explicit binaural commands require v2. Other frames may use v1. Read `binaural_mode` only on v2 records with `has_binaural_mode` set. Otherwise keep the previous mode. Data borrowed from `read` or `pull` remains valid until the next `read`, `pull` or `destroy`.
 
