@@ -36,7 +36,7 @@ The [table of contents parser](../src/toc.cpp) visits groups in first-presentati
 If path $g$ produces $O_g$ full-band objects, local object $j$ occupies PCM plane
 
 $$
-p(g,j)=1+j+\sum_{a<g}O_a,\qquad 0\le j<O_g.
+p(g,j)=1+j+\sum_{a < g}O_a,\qquad 0\le j < O_g.
 $$
 
 Plane 0 is reserved for low-frequency effects (LFE). With 15 and 20 full-band objects on two paths, the first object of the second path occupies plane 16. Its scene index is 16 with LFE or 15 without it. Reordering payloads preserves this mapping. LFE signals from multiple paths are summed after their individual gains.
@@ -109,7 +109,7 @@ The [ASF decoder](../src/core/asf.cpp) reads codebook indices and run lengths by
 The first nonzero band uses an eight-bit scale factor $s$. Each following nonzero band adds the symbol from book 0 minus 60 to $s$. For signed quantized lines $q_k$, the reconstructed coefficients $C_k$ and mean band power $E$ are
 
 $$
-C_k=\operatorname{sgn}(q_k)|q_k|^{4/3}\thinspace 2^{(s-100)/4},
+C_k=\mathop{\mathrm{sgn}}(q_k)|q_k|^{4/3}\thinspace 2^{(s-100)/4},
 \qquad E=\frac{1}{|\mathcal B|}\sum_{k\in\mathcal B} C_k^2 .
 $$
 
@@ -124,7 +124,7 @@ Let $L$ denote the full-rate spectral length of the current window and $M$ the n
 $$
 x_r=\frac{1}{L}\sum_{k=0}^{n-1}C_k
 \cos\left[\frac{\pi}{n}\left(r+\frac12+\frac n2\right)\left(k+\frac12\right)\right],
-\qquad 0\le r<2n .
+\qquad 0\le r < 2n .
 $$
 
 The denominator remains $L$. Both $(L,M)=(2048,32)$ and $(1024,64)$ give $n=1024$, yet their FFT post-rotation factors $n/(2L)$ are $1/4$ and $1/2$. The implementation therefore keys the rotation tables by $(n,L)$.
@@ -136,15 +136,15 @@ Adjacent windows align at their centers. The overlap width $m$ is the smaller of
 $$
 K_i=I_0\negthinspace\left(\pi\alpha\sqrt{1-(2i/R-1)^2}\right),\qquad
 w_j=\sqrt{\frac{\sum_{i=0}^{j} K_i}{\sum_{i=0}^{R'} K_i}},
-\qquad 0\le j<R .
+\qquad 0\le j < R .
 $$
 
-Test the thresholds $1536,768,384,192$ in descending order. The first threshold no greater than $R$ selects the corresponding $\alpha$ from $3,4,4.5,5$. For $R<192$ use 6. At $M=64$, $R'=R$. A reduced transform uses $R'=R-1$ and interpolates to $m$ sample centers. When the standard library lacks $I_0(x)$, the [window implementation](../src/core/kaiser.h) sums $t_0=1$, $t_i=t_{i-1}(x/(2i))^2$ until the double-precision sum stops changing or 64 iterations have run.
+Test the thresholds $1536,768,384,192$ in descending order. The first threshold no greater than $R$ selects the corresponding $\alpha$ from $3,4,4.5,5$. For $R < 192$ use 6. At $M=64$, $R'=R$. A reduced transform uses $R'=R-1$ and interpolates to $m$ sample centers. When the standard library lacks $I_0(x)$, the [window implementation](../src/core/kaiser.h) sums $t_0=1$, $t_i=t_{i-1}(x/(2i))^2$ until the double-precision sum stops changing or 64 iterations have run.
 
 Let $\tilde w$ be the resulting window and $a_j,b_j$ the overlapping parts of the previous right half and the current left half. The analysis input is
 
 $$
-s_j=\frac{a_j\tilde w_{m-1-j}+b_j\tilde w_j}{32768},\qquad 0\le j<m .
+s_j=\frac{a_j\tilde w_{m-1-j}+b_j\tilde w_j}{32768},\qquad 0\le j < m .
 $$
 
 The right half of the current window remains available for the next overlap. This history belongs to each channel and survives coded frame boundaries.
@@ -170,7 +170,7 @@ The folded part of the overlap is unfolded and reconstructed by symmetry. The PC
 See [Part 1, QMF analysis](https://www.etsi.org/deliver/etsi_ts/103100_103199/10319001/01.04.01_60/ts_10319001v010401p.pdf#page=194). Take the most recent $10M$ samples in reverse time order, $x_0,\ldots,x_{10M-1}$, with $x_0$ newest. Linearly interpolate the [640-point prototype](../src/core/qwin.h) $w$ at $64j/M$ to obtain $w_M[j]$. Folding every $2M$ samples gives five terms per sum.
 
 $$
-u_r=\sum_{a=0}^{4}x_{r+2Ma}w_M[r+2Ma],\qquad 0\le r<2M .
+u_r=\sum_{a=0}^{4}x_{r+2Ma}w_M[r+2Ma],\qquad 0\le r < 2M .
 $$
 
 Let $\mathrm i^2=-1$. A pre-rotation, normalized inverse FFT and post-rotation give the complex subbands.
@@ -179,7 +179,7 @@ $$
 Q_k=\frac{128}{2M}\sum_{r=0}^{2M-1}u_r
 \exp\left[\mathrm i\pi\left(k+\frac12\right)
 \left(\frac{r+1/2}{M}-\frac1{64}\right)\right],
-\qquad 0\le k<M .
+\qquad 0\le k < M .
 $$
 
 Zero-fill the remaining $64-M$ bands. Each slot still holds a 64-element complex vector for high-band generation and reconstruction. With $M=48$, the inverse FFT has length 96. Bluestein's algorithm reduces it to a convolution of length at least $2\times96-1=191$. Padding to 256 allows reuse of Dekophony's [radix-2 FFT](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/src/fft.cpp).
@@ -234,7 +234,7 @@ Unmapped bands start at zero. Each source band needs only one set of predictor c
 
 ### 5.3 Power allocation and amplitude synthesis
 
-Within one envelope compute $\widehat E_k=\operatorname{mean}\nolimits_{t}\lvert H_{t,k}\rvert^2$. When frequency interpolation is disabled, bands in a group share the group mean estimate. For target power $P_k$ and noise ratio $r_k$, the signal and noise budgets are
+Within one envelope compute $\widehat E_k=\mathop{\mathrm{mean}}\nolimits_{t}\lvert H_{t,k}\rvert^2$. When frequency interpolation is disabled, bands in a group share the group mean estimate. For target power $P_k$ and noise ratio $r_k$, the signal and noise budgets are
 
 $$
 T_k=\frac{P_k}{1+r_k},\qquad N_k=r_kT_k .
@@ -370,7 +370,7 @@ g_{\rm dial}=\begin{cases}
 \end{cases}
 \qquad
 g_{\rm group}=\begin{cases}
-10^{-c/80} & 0\le c<63,\\
+10^{-c/80} & 0\le c < 63,\\
 0 & c=63 .
 \end{cases}
 $$
@@ -384,14 +384,14 @@ Each object maintains a separate [synthesis history](../src/core/filterbank.cpp)
 $$
 v_{t,r}=\frac{g_t}{64}\Re\sum_{k=0}^{63}Y_{t,k}
 \exp\left[\mathrm i\pi\left(k+\frac12\right)\frac{2r-255}{128}\right],
-\qquad 0\le r<128 .
+\qquad 0\le r < 128 .
 $$
 
 A circular buffer retains ten rows. Even delays use the first half of a row and odd delays the second. Weighting by the prototype from Section 4 produces 64 samples per slot.
 
 $$
 y_{64t+r}=\sum_{j=0}^{9}w_{64j+r}\thinspace v_{t-j,64(j\bmod 2)+r},
-\qquad 0\le r<64 .
+\qquad 0\le r < 64 .
 $$
 
 For an impulse sent through 64-band analysis and straight back through synthesis, the peak falls at index 577. Adding half a core frame and the alignment delay, then removing $L_{\rm trim}$ samples of output trim, gives the internal command origin for frame zero.
@@ -404,10 +404,10 @@ Default delivery removes the first $D_s$ samples and drains the same length with
 
 ### 8.3 Resampling by 25/24
 
-Only rate indices 1 and 4 require conversion. The [output timeline](../src/timeline.cpp) uses a centered 501-tap filter across the entire program. Define $\operatorname{sinc}(x)=\sin(\pi x)/(\pi x)$ with value 1 at zero. For $-250\le i\le250$ let
+Only rate indices 1 and 4 require conversion. The [output timeline](../src/timeline.cpp) uses a centered 501-tap filter across the entire program. Define $\mathop{\mathrm{sinc}}(x)=\sin(\pi x)/(\pi x)$ with value 1 at zero. For $-250\le i\le250$ let
 
 $$
-w_i'=I_0\left(12\sqrt{1-(i/250)^2}\right)\operatorname{sinc}(i/25),
+w_i'=I_0\left(12\sqrt{1-(i/250)^2}\right)\mathop{\mathrm{sinc}}(i/25),
 \qquad h_i=\frac{25w_i'}{\sum_{r=-250}^{250}w_r'} .
 $$
 
@@ -433,7 +433,7 @@ $$
 
 Only the frame origin is converted. Offsets and ramp durations already count delivered samples. For example, the default internal origin at index 1 is $960+577=1537$. Its output origin is $\lfloor(25\times1537+12)/24\rfloor=1601$. A 64-sample offset in frame zero of an uncut stream therefore lands at $1601+64=1665$.
 
-The [object frame](../README.en.md#object-audio-frames) carries the exact time as `pts_samples + blocks[0].block_offset_samples`. For adjacent commands $t_1<t_2$ within the same PCM interval, the split at $t_1+\lceil(t_2-t_1)/2\rceil$ gives each slice at most one scene update. Every PCM sample belongs to exactly one slice.
+The [object frame](../README.en.md#object-audio-frames) carries the exact time as `pts_samples + blocks[0].block_offset_samples`. For adjacent commands $t_1 < t_2$ within the same PCM interval, the split at $t_1+\lceil(t_2-t_1)/2\rceil$ gives each slice at most one scene update. Every PCM sample belongs to exactly one slice.
 
 ### 9.2 Position, gain and ramps across groups
 
@@ -445,13 +445,13 @@ y=\frac{\max(0,5y_c+e_y)}{310},\qquad
 z=\frac{5z_c+e_z}{75}.
 $$
 
-The shared scene quantizes coordinates and size with $Q(v)=\operatorname{round}(32767\operatorname{clamp}(v,-1,1))$. Gain $G$ in dB maps to the integer $\operatorname{round}(4096\times10^{G/20})$. Unity is 4096 and silence is zero.
+The shared scene quantizes coordinates and size with $Q(v)=\mathop{\mathrm{round}}(32767\mathop{\mathrm{clamp}}(v,-1,1))$. Gain $G$ in dB maps to the integer $\mathop{\mathrm{round}}(4096\times10^{G/20})$. Unity is 4096 and silence is zero.
 
 Simultaneous path updates with equal durations retain their original targets and durations. For asynchronous updates, the timeline takes the union of commands and ramp endpoints. A continuous attribute moving from $v_0$ to $v_1$ over $R>0$ samples starting at $t_0$ has value at boundary $n$ given by
 
 $$
-v(n)=\operatorname{round}\left(v_0+(v_1-v_0)
-\operatorname{clamp}\left(\frac{n-t_0}{R},0,1\right)\right).
+v(n)=\mathop{\mathrm{round}}\left(v_0+(v_1-v_0)
+\mathop{\mathrm{clamp}}\left(\frac{n-t_0}{R},0,1\right)\right).
 $$
 
 All paths then share a `BlockTiming` describing the segment duration and endpoint. Zero duration reaches the target immediately. When an edit cuts through a ramp, sample zero receives the value at the cut, followed by the remaining segment. For a 512-sample ramp from 0 to 32000 cut after 128 samples, the initial value is 8000 and the remaining 384 samples reach 32000.
@@ -473,7 +473,7 @@ A new common configuration without a headphone operation forces Mid. An absent c
 The [timeline](../src/timeline.cpp) removes repeated commands per object after pre-roll and edits. If an object receives mode $m_i$ at $t_i$, its effective mode is
 
 $$
-m(n)=m_i,\qquad t_i\le n<t_{i+1}.
+m(n)=m_i,\qquad t_i\le n < t_{i+1}.
 $$
 
 The last command holds to the program end. An absent `binaural_mode` preserves the current value. A mode changes at the command sample even during a position ramp. A non-Mid command at offset zero of the first packet also covers transform pre-roll.

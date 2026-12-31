@@ -36,7 +36,7 @@ AC-4 A-JOC（Advanced Joint Object Coding，高级联合对象编码）用较少
 设第 $g$ 路输出 $O_g$ 个全频对象。局部对象 $j$ 的 PCM 平面号为
 
 $$
-p(g,j)=1+j+\sum_{a<g}O_a,\qquad 0\le j<O_g.
+p(g,j)=1+j+\sum_{a < g}O_a,\qquad 0\le j < O_g.
 $$
 
 平面 0 预留给低频效果声道（LFE）。两路分别有 15 和 20 个全频对象时，第二路首个对象在平面 16。有 LFE 时它是场景下标 16，无 LFE 时为 15。物理载荷换序不改变这个映射。多路 LFE 施加各自增益后相加。
@@ -109,7 +109,7 @@ $$
 首个非零带使用 8 位比例因子 $s$，后续非零带按码本 0 的符号减 60 更新 $s$。对有符号整数谱线 $q_k$，反量化结果 $C_k$ 和带内平均功率 $E$ 为
 
 $$
-C_k=\operatorname{sgn}(q_k)|q_k|^{4/3}\thinspace 2^{(s-100)/4},
+C_k=\mathop{\mathrm{sgn}}(q_k)|q_k|^{4/3}\thinspace 2^{(s-100)/4},
 \qquad E=\frac{1}{|\mathcal B|}\sum_{k\in\mathcal B} C_k^2 .
 $$
 
@@ -124,7 +124,7 @@ $$
 $$
 x_r=\frac{1}{L}\sum_{k=0}^{n-1}C_k
 \cos\left[\frac{\pi}{n}\left(r+\frac12+\frac n2\right)\left(k+\frac12\right)\right],
-\qquad 0\le r<2n .
+\qquad 0\le r < 2n .
 $$
 
 归一化分母始终为 $L$。例如 $(L,M)=(2048,32)$ 和 $(1024,64)$ 都有 $n=1024$，但 FFT 后旋转的因子 $n/(2L)$ 分别为 $1/4$ 和 $1/2$。因此实现以 $(n,L)$ 为键缓存旋转表。
@@ -136,15 +136,15 @@ $$
 $$
 K_i=I_0\negthinspace\left(\pi\alpha\sqrt{1-(2i/R-1)^2}\right),\qquad
 w_j=\sqrt{\frac{\sum_{i=0}^{j} K_i}{\sum_{i=0}^{R'} K_i}},
-\qquad 0\le j<R .
+\qquad 0\le j < R .
 $$
 
-从大到小检查门限 $1536,768,384,192$。取首个不超过 $R$ 的门限，对应的 $\alpha$ 依次为 $3,4,4.5,5$。 $R<192$ 时取 6。 $M=64$ 时 $R'=R$。缩短变换时 $R'=R-1$，再按采样中心插值到 $m$ 点。缺少标准库函数时，[窗函数实现](../src/core/kaiser.h)以 $t_0=1$、 $t_i=t_{i-1}(x/(2i))^2$ 累加 $I_0(x)$，直到双精度和不再变化或达到 64 次。
+从大到小检查门限 $1536,768,384,192$。取首个不超过 $R$ 的门限，对应的 $\alpha$ 依次为 $3,4,4.5,5$。 $R < 192$ 时取 6。 $M=64$ 时 $R'=R$。缩短变换时 $R'=R-1$，再按采样中心插值到 $m$ 点。缺少标准库函数时，[窗函数实现](../src/core/kaiser.h)以 $t_0=1$、 $t_i=t_{i-1}(x/(2i))^2$ 累加 $I_0(x)$，直到双精度和不再变化或达到 64 次。
 
 记插值后的窗为 $\tilde w$，前一窗右半段和当前窗左半段在重叠区的值分别为 $a_j,b_j$。交付到分析端的值为
 
 $$
-s_j=\frac{a_j\tilde w_{m-1-j}+b_j\tilde w_j}{32768},\qquad 0\le j<m .
+s_j=\frac{a_j\tilde w_{m-1-j}+b_j\tilde w_j}{32768},\qquad 0\le j < m .
 $$
 
 当前窗右半段留给下一次重叠。即使编码帧结束，也要按通道保留这部分样本。
@@ -170,7 +170,7 @@ $$
 参见[第 1 部分，QMF 分析](https://www.etsi.org/deliver/etsi_ts/103100_103199/10319001/01.04.01_60/ts_10319001v010401p.pdf#page=194)。取最近 $10M$ 点，按时间倒序记为 $x_0,\ldots,x_{10M-1}$，其中 $x_0$ 最新。将 [640 点原型窗](../src/core/qwin.h) $w$ 在 $64j/M$ 处线性插值得到 $w_M[j]$。每隔 $2M$ 点折叠一次，所得的五项和为
 
 $$
-u_r=\sum_{a=0}^{4}x_{r+2Ma}w_M[r+2Ma],\qquad 0\le r<2M .
+u_r=\sum_{a=0}^{4}x_{r+2Ma}w_M[r+2Ma],\qquad 0\le r < 2M .
 $$
 
 令 $\mathrm i^2=-1$。对折叠结果依次执行相位预乘、归一化逆 FFT 和相位后乘，得到复数子带
@@ -179,7 +179,7 @@ $$
 Q_k=\frac{128}{2M}\sum_{r=0}^{2M-1}u_r
 \exp\left[\mathrm i\pi\left(k+\frac12\right)
 \left(\frac{r+1/2}{M}-\frac1{64}\right)\right],
-\qquad 0\le k<M .
+\qquad 0\le k < M .
 $$
 
 其余 $64-M$ 个子带填零。每个时隙仍保留完整的 64 维复向量，供后续高频生成和对象重建使用。 $M=48$ 时需做 96 点逆 FFT。Bluestein 算法将它化为长度至少 $2\times96-1=191$ 的卷积，补零到 256 点后即可复用 Dekophony 的[基 2 FFT](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/src/fft.cpp)。
@@ -234,7 +234,7 @@ $$
 
 ### 5.3 功率分配与幅度合成
 
-在一个包络内求 $\widehat E_k=\operatorname{mean}\nolimits_{t}\lvert H_{t,k}\rvert^2$。关闭频率插值时，组内各带共用该组的平均估计。设目标功率为 $P_k$，噪声比为 $r_k$，则信号与噪声的功率预算为
+在一个包络内求 $\widehat E_k=\mathop{\mathrm{mean}}\nolimits_{t}\lvert H_{t,k}\rvert^2$。关闭频率插值时，组内各带共用该组的平均估计。设目标功率为 $P_k$，噪声比为 $r_k$，则信号与噪声的功率预算为
 
 $$
 T_k=\frac{P_k}{1+r_k},\qquad N_k=r_kT_k .
@@ -370,7 +370,7 @@ g_{\rm dial}=\begin{cases}
 \end{cases}
 \qquad
 g_{\rm group}=\begin{cases}
-10^{-c/80} & 0\le c<63,\\
+10^{-c/80} & 0\le c < 63,\\
 0 & c=63 .
 \end{cases}
 $$
@@ -384,14 +384,14 @@ $$
 $$
 v_{t,r}=\frac{g_t}{64}\Re\sum_{k=0}^{63}Y_{t,k}
 \exp\left[\mathrm i\pi\left(k+\frac12\right)\frac{2r-255}{128}\right],
-\qquad 0\le r<128 .
+\qquad 0\le r < 128 .
 $$
 
 环形缓冲保存最近十行。偶数延迟取前半行，奇数延迟取后半行。用第 4 节的原型窗加权，每时隙输出的 64 点为
 
 $$
 y_{64t+r}=\sum_{j=0}^{9}w_{64j+r}\thinspace v_{t-j,64(j\bmod 2)+r},
-\qquad 0\le r<64 .
+\qquad 0\le r < 64 .
 $$
 
 单位脉冲经 64 带分析后直接合成，峰值位于下标 577。加上核心变换的半帧延迟、信号对齐延迟并扣除交付时移去的 $L_{\rm trim}$ 点，得到第 0 帧命令的内部时间原点
@@ -404,10 +404,10 @@ $$
 
 ### 8.3 25/24 重采样
 
-仅帧率索引 1 和 4 需要变换采样率。[交付时间轴](../src/timeline.cpp)在整个节目上使用 501 点居中滤波器。令 $\operatorname{sinc}(x)=\sin(\pi x)/(\pi x)$，在 0 处取 1。对 $-250\le i\le250$ 定义
+仅帧率索引 1 和 4 需要变换采样率。[交付时间轴](../src/timeline.cpp)在整个节目上使用 501 点居中滤波器。令 $\mathop{\mathrm{sinc}}(x)=\sin(\pi x)/(\pi x)$，在 0 处取 1。对 $-250\le i\le250$ 定义
 
 $$
-w_i'=I_0\left(12\sqrt{1-(i/250)^2}\right)\operatorname{sinc}(i/25),
+w_i'=I_0\left(12\sqrt{1-(i/250)^2}\right)\mathop{\mathrm{sinc}}(i/25),
 \qquad h_i=\frac{25w_i'}{\sum_{r=-250}^{250}w_r'} .
 $$
 
@@ -433,7 +433,7 @@ $$
 
 只换算帧原点。帧内偏移和渐变长度已按交付采样点表示。例如索引 1 的默认内部原点为 $960+577=1537$，交付原点为 $\lfloor(25\times1537+12)/24\rfloor=1601$。帧内偏移 64 点的命令在未裁剪的第 0 帧落到 $1601+64=1665$。
 
-[对象帧](../README.md#对象音频帧)中的实际命令时间为 `pts_samples + blocks[0].block_offset_samples`。同一段 PCM 内有相邻命令 $t_1<t_2$ 时，在 $t_1+\lceil(t_2-t_1)/2\rceil$ 处分段，使每段至多含一条场景更新。分段不丢失或重复采样。
+[对象帧](../README.md#对象音频帧)中的实际命令时间为 `pts_samples + blocks[0].block_offset_samples`。同一段 PCM 内有相邻命令 $t_1 < t_2$ 时，在 $t_1+\lceil(t_2-t_1)/2\rceil$ 处分段，使每段至多含一条场景更新。分段不丢失或重复采样。
 
 ### 9.2 位置、增益与跨组渐变
 
@@ -445,13 +445,13 @@ y=\frac{\max(0,5y_c+e_y)}{310},\qquad
 z=\frac{5z_c+e_z}{75}.
 $$
 
-公共场景用 $Q(v)=\operatorname{round}(32767\operatorname{clamp}(v,-1,1))$ 量化坐标和大小。增益 $G$ dB 对应整数 $\operatorname{round}(4096\times10^{G/20})$。单位增益为 4096，静音为零。
+公共场景用 $Q(v)=\mathop{\mathrm{round}}(32767\mathop{\mathrm{clamp}}(v,-1,1))$ 量化坐标和大小。增益 $G$ dB 对应整数 $\mathop{\mathrm{round}}(4096\times10^{G/20})$。单位增益为 4096，静音为零。
 
 各路同时更新且渐变时长相同时，场景保留原目标值和时长。异步更新时，将各路命令及渐变终点合并为分段边界。若某个连续属性从 $v_0$ 向 $v_1$ 渐变，起点 $t_0$，时长 $R>0$，在边界 $n$ 处求
 
 $$
-v(n)=\operatorname{round}\left(v_0+(v_1-v_0)
-\operatorname{clamp}\left(\frac{n-t_0}{R},0,1\right)\right).
+v(n)=\mathop{\mathrm{round}}\left(v_0+(v_1-v_0)
+\mathop{\mathrm{clamp}}\left(\frac{n-t_0}{R},0,1\right)\right).
 $$
 
 各路以同一段的终值和时长构成共享的 `BlockTiming`。零时长立即到达目标。若编辑窗口切入渐变，先在采样点 0 交付裁剪处的实际值，再继续剩余部分。例如 512 点内从 0 变到 32000 的坐标，在第 128 点切入时初值为 8000，经过余下 384 点到达 32000。
@@ -473,7 +473,7 @@ $$
 [交付时间轴](../src/timeline.cpp)在处理预卷和编辑后按对象省略重复命令。若对象在 $t_i$ 收到模式 $m_i$，则有效模式为
 
 $$
-m(n)=m_i,\qquad t_i\le n<t_{i+1}.
+m(n)=m_i,\qquad t_i\le n < t_{i+1}.
 $$
 
 最后一条命令延续至节目结束。`binaural_mode` 为空时保留原值。即使位置还在渐变，模式也在命令采样点立即切换。首包零偏移的非 Mid 命令同时覆盖变换预卷。
