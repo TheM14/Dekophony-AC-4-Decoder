@@ -132,7 +132,7 @@ void properties(Bits& b, ObjectRenderState& r) {
     } else
         r.divergence_q = 0;
 }
-bool block(Bits& b, Oamd::Object& obj, int& predictor, bool independent, bool dynamic) {
+bool block(Bits& b, Oamd::Object& obj, int previous_gain, bool independent, bool dynamic) {
     auto& r = obj.render;
     auto mode = r.binaural_mode;
     if (independent) mode = BinauralMode::Mid;
@@ -150,8 +150,7 @@ bool block(Bits& b, Oamd::Object& obj, int& predictor, bool independent, bool dy
                     double db = index < 15 ? 15 - index : 14 - index;
                     obj.gain = int(std::lround(4096 * std::pow(10., db / 20)));
                 } else
-                    obj.gain = b.get() ? predictor : 0;
-                predictor = obj.gain;
+                    obj.gain = b.get() ? previous_gain : 0;
             }
             if (md) obj.priority = q15(b.get(5) / 31.);
         }
@@ -252,8 +251,8 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
         require(!down.empty(), "missing downmix timing");
         for (int j = 0; j < s.inputs + s.lfe; ++j) {
             Object unused;
-            int p = 4096;
-            for (size_t i = 0; i < down.size(); ++i) block(b, unused, p, !i && s.iframe, j || !s.lfe);
+            for (size_t i = 0; i < down.size(); ++i)
+                block(b, unused, 0, !i && s.iframe, j || !s.lfe);
         }
         if (alternative) alternatives(b, s.inputs + s.lfe, s.lfe);
         if (b.get()) b.skip(8u * (b.var(3) + 1));
@@ -284,7 +283,9 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
         for (size_t i = 0; i < events.size(); ++i) {
             auto& ev = events[i];
             auto& obj = objects[j];
-            bool disable = block(b, obj, gain[i], !i && s.iframe, j || !s.lfe);
+            // Table 101 copies the adjacent object's resolved gain at this update.
+            int previous = ev.states.empty() ? 0 : ev.states.back().gain_q;
+            bool disable = block(b, obj, previous, !i && s.iframe, j || !s.lfe);
             if ((j || !s.lfe) && common.forced_mode)
                 obj.render.binaural_mode = common.forced_mode;
             ev.states.push_back(obj.render);

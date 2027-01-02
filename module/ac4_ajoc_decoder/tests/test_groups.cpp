@@ -21,6 +21,60 @@ struct Writer {
     }
 };
 
+void check_object_gains() {
+    Oamd oamd;
+    MatrixParser matrices;
+    Mixing mixing;
+    Stream s;
+    s.inputs = 5;
+    s.outputs = 3;
+    s.fixed = true;
+    constexpr int copy = -1, mute = -2, reuse = -3, inactive = -4, defaults = -5, priority = -6;
+    auto read = [&](bool independent, std::array<int, 6> codes) {
+        s.iframe = independent;
+        Writer w;
+        w.put(1, 9);  // no branches or matrix points, predictor reset
+        w.put(0b011, 3);
+        w.put(2, 4);  // two updates per object
+        w.put(0, 8);
+        w.put(16 << 2, 8);
+        for (size_t i = 0; i < codes.size(); ++i) {
+            int code = codes[i];
+            bool first = independent && !(i % 2);
+            w.put(code == inactive);
+            if (code != inactive) {
+                if (!first) w.put(code == reuse);
+                if (code == defaults)
+                    w.put(1);
+                else if (code == priority)
+                    w.put((0b011 << 5) | 7, 8);
+                else if (code == copy || code == mute)
+                    w.put(code == copy ? 3 : 2, 4);
+                else if (code != reuse)
+                    w.put(code, 9);  // gain only, absolute index
+                if (first)
+                    w.put(0b1000011, 19);  // absolute position, default properties
+                else
+                    w.put(1);  // reuse render info
+            }
+            w.put(0);  // no extra data
+        }
+        Bits bits(w.data);
+        auto events = oamd.parse(bits, s, false, matrices, mixing);
+        require(bits.pos() == w.bit && events.size() == 2, "gain payload length");
+        return events;
+    };
+    auto a = read(true, {20, 20, defaults, 30, copy, copy});
+    require(a[0].states[0].gain_q == 2053 && a[0].states[2].gain_q == 4096 &&
+                a[1].states[2].gain_q == 649, "gain copy after default and explicit gain");
+    auto b = read(false, {copy, copy, reuse, priority, copy, copy});
+    require(!b[0].states[0].gain_q && !b[1].states[0].gain_q &&
+                b[0].states[2].gain_q == 649 && b[1].states[2].gain_q == 4096,
+            "gain copy at first object or after reused and priority-only data");
+    auto c = read(false, {20, 20, inactive, mute, copy, copy});
+    require(!c[0].states[2].gain_q && !c[1].states[2].gain_q, "gain copy after inactivity and mute");
+}
+
 void check_headphones() {
     using Mode = dekophony::audio::BinauralMode;
     auto header = [](int operation) {
@@ -453,6 +507,7 @@ int main() {
         check_seek();
         check_checkpoints();
         check_matrix_history();
+        check_object_gains();
         check_headphones();
         check_shared_subbands();
         auto a = packet(0, false), b = packet(1, true);

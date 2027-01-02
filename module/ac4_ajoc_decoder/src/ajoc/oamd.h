@@ -18,7 +18,6 @@ struct Oamd {
     };
     std::vector<Timing> timing;
     OamdCommon common;
-    std::array<int, 8> gain{4096, 4096, 4096, 4096, 4096, 4096, 4096, 4096};
     std::vector<Object> objects;
     int dialogue = 0;
     std::vector<Event> parse(Bits& b, const Stream& s, bool alternative, MatrixParser& matrices,
