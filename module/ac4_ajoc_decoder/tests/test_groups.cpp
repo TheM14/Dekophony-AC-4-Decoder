@@ -1,6 +1,9 @@
 #include "dekophony/ac4_ajoc_decoder.h"
 #include "timeline.h"
 #include "bit_writer.h"
+#include "ajoc/ajoc_tables.h"
+#include "core/asf_tables.h"
+#include "core/aspx_tables.h"
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -366,15 +369,40 @@ void check_beds() {
             "mixed group track order and speaker positions");
 }
 
-// One silent mono ASF long window. A direct position update is sufficient
-// to distinguish the two paths after exchanging physical packet indices.
-std::vector<uint8_t> mono(int x, int offset) {
-    Writer a;
-    a.put(0, 3);  // all inputs active, no A-SPX, ASF
-    a.put(1);
-    a.put(0, 6);
-    a.put(0, 8);
+enum class Signal { Silent, Extended, Damaged };
+
+// A low-band pilot with two high-band intervals. Change only the final
+// signal row, leaving the noise rows and object commands in place.
+void extended_mono(Writer& a, bool damaged) {
+    a.put(1, 2);
+    a.put(0b010011110100000, 15);  // 28..44, eight signal groups
+    a.put(0, 2);                   // no companding
+    a.put(1, 2);                   // ASF, long window
+    a.put(1, 6);
+    a.put(1 << 5, 9);
+    a.symbol(tables::ASF_HCB_1, 80);
+    a.put(160, 8);
     a.put(0);
+    a.put(0, 3);  // crossover
+    a.put(0b011, 3);
+    a.put(0b0100, 4);  // DF then DT, both noise rows DF
+    a.put(0, 5);
+    a.symbol(tables::ASPX_HCB_ENV_LEVEL_15_F0, 22);
+    for (int i = 1; i < 8; ++i) a.symbol(tables::ASPX_HCB_ENV_LEVEL_15_DF, 0);
+    for (int i = 0; i < 8; ++i) a.symbol(tables::ASPX_HCB_ENV_LEVEL_15_DT, damaged ? 49 : 0);
+    for (int i = 0; i < 2; ++i) a.symbol(tables::ASPX_HCB_NOISE_LEVEL_F0, 7);
+}
+
+std::vector<uint8_t> mono(int x, int offset, Signal signal) {
+    Writer a;
+    if (signal == Signal::Silent) {
+        a.put(0, 3);  // all inputs active, no A-SPX, ASF
+        a.put(1);
+        a.put(0, 6);
+        a.put(0, 8);
+        a.put(0);
+    } else
+        extended_mono(a, signal == Signal::Damaged);
     a.put(1);
     a.put(0);
     a.put(1, 3);
@@ -384,9 +412,14 @@ std::vector<uint8_t> mono(int x, int offset) {
     a.put(0);
     a.put(0);  // inactive downmix, no extra bytes
     a.put(0, 3);
-    a.put(0);
-    a.put(0, 2);
-    a.put(1);  // no matrix update
+    if (signal == Signal::Silent)
+        a.put(1, 4);  // no matrix update
+    else {
+        a.put(0b101, 3);
+        a.put(0, 11);
+        a.put(0b111001, 6);  // one fine band, frequency only
+        a.symbol(tables::AJOC_HCB_DRY_FINE_F0, 53);
+    }
     a.put(0);
     a.put(1);  // keep dialogue matrix
     a.put(0);
@@ -406,7 +439,8 @@ std::vector<uint8_t> mono(int x, int offset) {
     sub.data.insert(sub.data.end(), a.data.begin(), a.data.end());
     return sub.data;
 }
-std::vector<uint8_t> packet(int seq, bool swap, bool duplicate = false, bool channels = false) {
+std::vector<uint8_t> packet(int seq, bool swap, bool duplicate = false, bool channels = false,
+                            std::array<Signal, 2> signals = {}) {
     Writer pres;
     pres.put(0);
     pres.put(80, 7);
@@ -415,9 +449,10 @@ std::vector<uint8_t> packet(int seq, bool swap, bool duplicate = false, bool cha
     pres.put(seq != 0);
     if (!seq) {
         pres.put(8, 6);
-        pres.put(63, 6);
+        pres.put(signals[0] == Signal::Silent ? 63 : 0, 6);
     }
-    std::array<std::vector<uint8_t>, 3> parts = {pres.data, mono(0, 2), mono(62, 0)};
+    std::array<std::vector<uint8_t>, 3> parts = {pres.data, mono(0, 2, signals[0]),
+                                                  mono(62, 0, signals[1])};
     if (swap) std::swap(parts[1], parts[2]);
 
     Writer toc;
@@ -471,6 +506,54 @@ std::vector<uint8_t> packet(int seq, bool swap, bool duplicate = false, bool cha
 void check(const dekophony::Status& status) {
     if (!status.ok()) throw status;
 }
+void check_group_recovery() {
+    auto decode = [](int mask) {
+        Decoder decoder;
+        check(decoder.open_stream());
+        std::array<std::vector<float>, 2> pcm;
+        int events = 0;
+        for (int i = 0; i < 9; ++i) {
+            std::array signals = {Signal::Extended, Signal::Extended};
+            if (i == 3)
+                for (int g : {0, 1})
+                    if (mask & (1 << g)) signals[g] = Signal::Damaged;
+            check(decoder.push_packet(packet(i, i % 2 != 0, false, false, signals)));
+            if (i == 8) check(decoder.finish());
+            while (decoder.ready()) {
+                dekophony::audio::ObjectAudioFrame f;
+                check(decoder.pull(f));
+                require(f.valid() && f.object_count == 2 && f.pts_samples == pcm[0].size(),
+                        "group recovery timeline");
+                for (int g : {0, 1}) {
+                    auto samples = f.plane(2 - g);  // presentation order 1, 0
+                    pcm[g].insert(pcm[g].end(), samples, samples + f.frame_samples);
+                }
+                if (f.metadata) {
+                    auto& scene = *f.metadata;
+                    require(f.pts_samples + scene.blocks[0].block_offset_samples ==
+                                uint64_t(1601 + 2048 * (events / 2) + 64 * (events % 2)) &&
+                                scene.objects[0].blocks[0].render.qx == 32767 &&
+                                (!events || scene.objects[1].blocks[0].render.qx == 0),
+                            "lost object command after A-SPX error");
+                    ++events;
+                }
+            }
+        }
+        require(pcm[0].size() == 9 * 2048 && events == 18, "incomplete group recovery");
+        return pcm;
+    };
+    auto normal = decode(0), both = decode(3);
+    for (int g : {0, 1}) {
+        auto one = decode(1 << g);
+        require(one[1 - g] == normal[1 - g] && one[g] == both[g] && one[g] != normal[g],
+                "A-SPX error leaked into another group");
+        auto tail = one[g].begin() + 6 * 2048;
+        require(std::any_of(tail, one[g].end(), [](float v) { return v != 0; }) &&
+                    std::equal(tail, one[g].end(), normal[g].begin() + 6 * 2048),
+                "A-SPX group failed to recover");
+    }
+}
+
 void check_shared_subbands() {
     Clock clock;
     Stream wide, narrow;
@@ -708,6 +791,7 @@ int main() {
         check_object_gains();
         check_object_timing();
         check_headphones();
+        check_group_recovery();
         check_shared_subbands();
         check_beds();
         auto a = packet(0, false), b = packet(1, true);

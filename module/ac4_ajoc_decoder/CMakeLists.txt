@@ -53,6 +53,8 @@ if(DEKOPHONY_BUILD_TESTS)
     add_test(NAME ac4_groups COMMAND ac4_group_tests)
     ac4_test_program(ac4_tests tests/test_decoder.cpp)
     add_test(NAME ac4_ajoc_decoder COMMAND ac4_tests)
+    ac4_test_program(ac4_aspx_tests tests/test_aspx.cpp)
+    add_test(NAME ac4_aspx COMMAND ac4_aspx_tests)
     ac4_test_program(ac4_filterbank_tests tests/test_filterbank.cpp)
     target_include_directories(ac4_filterbank_tests PRIVATE
         "${ac4_rosella_dir}/src")

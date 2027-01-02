@@ -15,6 +15,7 @@ struct Envelope {
     Ints borders, resolution, mode, tones, fic, tic;
     int pointer = -1, mid = 0, quant = 0;
     bool reset = false;
+    // An empty row keeps its interval but supplies no high-band replacement.
     std::vector<Reals> signal, ratio;
 };
 struct Extension {
@@ -25,7 +26,8 @@ struct Extension {
 };
 struct SpxParser {
     struct History {
-        int xover = -1, stop = 0, high = 1;
+        int xover = -1, stop = 0;
+        bool high = true, signal_lost = false, noise_lost = false;
         Ints signal, noise;
     };
     std::array<History, 16> state;

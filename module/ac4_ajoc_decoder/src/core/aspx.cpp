@@ -275,6 +275,13 @@ void SpxRenderer::extend(Subbands& q, const Envelope* env, const Config& c, Cloc
     }
     for (int i = 0; i < count; ++i) {
         int lo = e.borders[i], hi = e.borders[i + 1];
+        const auto& ratios = e.ratio[e.mid && i >= e.mid];
+        if (e.signal[i].empty() || ratios.empty()) {
+            // Preserve the core and advance both clocks just as in an index scan.
+            noise = (noise + (hi - lo) * (g.z - g.x)) % 512;
+            sine = (sine + hi - lo) % 4;
+            continue;
+        }
         bool transient = i == e.pointer || (!i && attack);
         const auto& edges = e.resolution[i] ? g.high : g.low;
         std::bitset<64> tonal;
@@ -296,7 +303,7 @@ void SpxRenderer::extend(Subbands& q, const Envelope* env, const Config& c, Cloc
                 auto& a = energy[k];
                 if (!c.interp) a.estimate = sum / (right - left);
                 a.signal = e.signal[i][j];
-                double ratio = e.ratio[e.mid && i >= e.mid][noise_group[k]];
+                double ratio = ratios[noise_group[k]];
                 double tone = a.signal / (1 + ratio), floor = tone * ratio;
                 a.sine = tonal[k] ? tone : 0;
                 a.noise = transient || tonal[k] ? 0 : floor;

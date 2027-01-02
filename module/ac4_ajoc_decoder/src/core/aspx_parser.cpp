@@ -133,7 +133,12 @@ double truncate_power(double x) {
 }
 void envelope_data(Bits& b, Envelope& e, SpxParser::History& h, const Ints& direction, bool noise,
                    bool balance) {
+    // Bounds are on the accumulated index, after doubling balance codes.
+    const int scale = noise || e.quant ? 1 : 2;
+    const int minimum = noise ? 0 : -12 * scale;
+    const int maximum = (balance ? 24 : noise ? 29 : 35) * scale;
     auto& history = noise ? h.noise : h.signal;
+    auto& lost = noise ? h.noise_lost : h.signal_lost;
     auto& out = noise ? e.ratio : e.signal;
     const auto& g = *e.grid;
     int book = (noise ? 12 : 6 * e.quant) + (balance ? 3 : 0);
@@ -141,28 +146,36 @@ void envelope_data(Bits& b, Envelope& e, SpxParser::History& h, const Ints& dire
         bool high = !noise && e.resolution[i];
         const auto& borders = noise ? g.noise : high ? g.high : g.low;
         Ints row(borders.size() - 1);
+        bool valid = !direction[i] || !lost;
         int value = 0;
         for (size_t j = 0; j < row.size(); ++j) {
             int kind = direction[i] ? 2 : j ? 1 : 0;
             int delta = huffman<tables::aspx>(b, book + kind) * (balance ? 2 : 1);
+            if (!valid) continue;  // consume the entire row even after an invalid index
             if (direction[i]) {
                 size_t k = j;
-                if (!noise && high != bool(h.high)) {
+                if (!noise && high != h.high) {
                     const auto& other = high ? g.low : g.high;
                     k = std::upper_bound(other.begin(), other.end(), borders[j]) - other.begin() - 1;
                 }
                 value = k < history.size() ? history[k] : 0;
             }
             value += delta;
-            require(std::abs(value) < 1024, "A-SPX power out of range");
+            valid = value >= minimum && value <= maximum;
             row[j] = value;
+        }
+        auto& power = out.emplace_back();
+        lost = !valid;
+        if (lost) {
+            // Only a fresh frequency-coded row can restore this predictor.
+            history.clear();
+            continue;
         }
         history = row;
         if (!noise) {
             h.high = high;
             if (!direction[i] && row.size() > 1 && row[0] == 0 && row[1] < 0) row[0] = row[1];
         }
-        auto& power = out.emplace_back();
         for (int q : row) {
             double index = q * (noise || e.quant ? 1. : .5);
             double x = std::exp2(balance ? index - 12 : noise ? 6 - index : 6 + index);
@@ -172,7 +185,13 @@ void envelope_data(Bits& b, Envelope& e, SpxParser::History& h, const Ints& dire
     }
 }
 void scale(std::vector<Reals>& level, std::vector<Reals>* pan, bool signal, Model model) {
-    for (size_t i = 0; i < level.size(); ++i)
+    for (size_t i = 0; i < level.size(); ++i) {
+        if (pan && (level[i].empty() || (*pan)[i].empty())) {
+            // Neither channel can be separated without both level and balance.
+            level[i].clear();
+            (*pan)[i].clear();
+            continue;
+        }
         for (size_t j = 0; j < level[i].size(); ++j) {
             auto& x = level[i][j];
             if (pan) {
@@ -192,6 +211,7 @@ void scale(std::vector<Reals>& level, std::vector<Reals>* pan, bool signal, Mode
             }
             if (model == Model::Packed) x = truncate_power(x);
         }
+    }
 }
 }  // namespace
 
