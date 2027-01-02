@@ -1,6 +1,6 @@
 # Mathematical Model of AC-4 A-JOC Decoding and Object Reconstruction
 
-[Module](../README.en.md) · [中文推导](ac4-ajoc-decoder-math.md) · [Decoder session](../README.en.md#decoder-session-and-call-order) · [Object audio frames](../README.en.md#object-audio-frames) · [Object audio model](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.en.md)
+[Module](../README.en.md) · [中文推导](ac4-ajoc-decoder-math.md) · [Decoder session](../README.en.md#decoder-session-and-call-order) · [Object audio frames](../README.en.md#object-audio-frames) · [Object audio model](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio.en.md)
 
 AC-4 A-JOC (Advanced Joint Object Coding) represents a set of objects with fewer downmix signals and reconstruction parameters that vary over time and frequency. Suppose a band carries only the sum $x=s_1+s_2$ of two objects. For any signal $v$, the pair $(s_1+v,s_2-v)$ gives the same $x$. The downmix alone cannot uniquely determine the original stems. **Object reconstruction** estimates the waveforms using transmitted weights and decorrelation parameters. **Object audio metadata** (OAMD) describes their position, size, gain and binaural mode.
 
@@ -195,7 +195,7 @@ Q_k=\frac{128}{2M}\sum_{r=0}^{2M-1}u_r
 \qquad 0\le k < M .
 $$
 
-Zero-fill the remaining $64-M$ bands. Each slot still holds a 64-element complex vector for high-band generation and reconstruction. With $M=48$, the inverse FFT has length 96. Bluestein's algorithm reduces it to a convolution of length at least $2\times96-1=191$. Padding to 256 allows reuse of Dekophony's [radix-2 FFT](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/src/fft.cpp).
+Zero-fill the remaining $64-M$ bands. Each slot still holds a 64-element complex vector for high-band generation and reconstruction. With $M=48$, the inverse FFT has length 96. Bluestein's algorithm reduces it to a convolution of length at least $2\times96-1=191$. Padding to 256 allows reuse of Dekophony's [radix-2 FFT](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/rosella_binaural_renderer/src/fft.cpp).
 
 ---
 
@@ -515,9 +515,9 @@ The last command holds to the program end. An absent `binaural_mode` preserves t
 
 ### 9.4 Binaural rendering and master tracks
 
-[Rosella](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/docs/rosella-binaural-math.en.md#23-per-object-modes-and-filter-state) routes object samples to the current mode before analysis. Near, Mid and Far retain separate filter histories. Off uses equal-power stereo dry panning. Existing room responses continue to decay after a switch. Speaker rendering uses the original objects and spatial scene.
+[Rosella](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/rosella_binaural_renderer/docs/rosella-binaural-math.en.md#23-per-object-modes-and-filter-state) routes object samples to the current mode before analysis. Near, Mid and Far retain separate filter histories. Off uses equal-power stereo dry panning. Existing room responses continue to decay after a switch. Speaker rendering uses the original objects and spatial scene.
 
-The [master exporter](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/atmos_master_exporter/docs/object-export.en.md#dynamic-binaural-modes-and-physical-tracks) allocates tracks for modes that occur in the delivered interval. Let $B_{\rm bed}$ count bed channels and $M_j$ be the set of modes used by object $j$ over nonempty intervals. The total track count $K$ and the PCM for each mode track satisfy
+The [master exporter](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/atmos_master_exporter/docs/object-export.en.md#dynamic-binaural-modes-and-physical-tracks) allocates tracks for modes that occur in the delivered interval. Let $B_{\rm bed}$ count bed channels and $M_j$ be the set of modes used by object $j$ over nonempty intervals. The total track count $K$ and the PCM for each mode track satisfy
 
 $$
 K=B_{\rm bed}+\sum_j |M_j|,\qquad
@@ -535,7 +535,7 @@ Mid → Near → Mid uses two physical tracks. Their samplewise sum recovers the
 
 ### 10.1 Implementation choices and comparison modes
 
-The equations above use double-precision real and complex values. FFT complex products and QMF window products use Dekophony's [SIMD kernels](https://github.com/TheM14/Dekophony/tree/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/src/simd). Set `DEKOPHONY_SIMD=scalar` before starting the process to check the scalar path. The following options vary specific parts of the calculation.
+The equations above use double-precision real and complex values. FFT complex products and QMF window products use Dekophony's [SIMD kernels](https://github.com/TheM14/Dekophony/tree/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/rosella_binaural_renderer/src/simd). Set `DEKOPHONY_SIMD=scalar` before starting the process to check the scalar path. The following options vary specific parts of the calculation.
 
 - `--dsp-mode packed` simulates selected fixed-point operations, including coefficient quantization, predictor decisions and energy truncation. Separate quantization of the denominator and numerator residuals in the decorrelator removes the premise of the strict all-pass proof.
 - `--dsp-mode published` allows comparison with published formulas. For example, it omits the $1/4$ factor in Section 5 and uses $1.5(d_t+10^{-9})$ as the denominator during attenuation in Section 7.

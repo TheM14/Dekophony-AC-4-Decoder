@@ -1,10 +1,10 @@
 # Dekophony AC-4 A-JOC Decoder
 
-[简体中文](README.md) · [Decoder module](module/ac4_ajoc_decoder/README.en.md) · [Mathematical model](module/ac4_ajoc_decoder/docs/ac4-ajoc-decoder-math.en.md) · [Object audio interface](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.en.md)
+[简体中文](README.md) · [Decoder module](module/ac4_ajoc_decoder/README.en.md) · [Mathematical model](module/ac4_ajoc_decoder/docs/ac4-ajoc-decoder-math.en.md) · [Object audio interface](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio.en.md)
 
 Dekophony AC-4 A-JOC Decoder is a C++20 decoder for **AC-4 A-JOC Level 3 and Level 4**. It reconstructs object waveforms and spatial metadata from 48 kHz streams, exports **ADM BWF** and **DAMF** masters, and renders multichannel speaker or binaural headphone audio.
 
-Use `dekophony-ac4` to process files or link the [AC-4 A-JOC Decoder](module/ac4_ajoc_decoder/README.en.md) directly. Each [`ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/include/dekophony/object_audio.h) places object samples, position updates and binaural mode changes on the same sample clock.
+Use `dekophony-ac4` to process files or link the [AC-4 A-JOC Decoder](module/ac4_ajoc_decoder/README.en.md) directly. Each [`ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/include/dekophony/object_audio.h) places object samples, position updates and binaural mode changes on the same sample clock.
 
 ## Build and run
 
@@ -18,7 +18,7 @@ ctest --test-dir build/cli --output-on-failure
 ./build/cli/dekophony-ac4 --help
 ```
 
-The Git submodule pins [Dekophony v2.3.0](https://github.com/TheM14/Dekophony/commit/1a86f8bb4e303f7da4b7dc3572246d28483bde12). Start from a Git checkout. Once the submodule is initialized, the build works offline. For a multi-configuration generator such as Visual Studio, omit `-G Ninja`, add `--config Release` to the build command and pass `-C Release` to CTest. The executable is usually in `build/cli/Release/`.
+The Git submodule pins [Dekophony v2.3.1](https://github.com/TheM14/Dekophony/commit/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb). Start from a Git checkout. Once the submodule is initialized, the build works offline. For a multi-configuration generator such as Visual Studio, omit `-G Ninja`, add `--config Release` to the build command and pass `-C Release` to CTest. The executable is usually in `build/cli/Release/`.
 
 Prebuilt archives follow the name `dekophony-ac4_v<version>_<platform>.zip`. Extract the archive and run `.\dekophony-ac4.exe --version` on Windows or `./dekophony-ac4 --version` on Linux and macOS. [CI](.github/workflows/ci.yml) builds and tests the CLI and shared library on all three platforms. See [Standalone build](module/ac4_ajoc_decoder/README.en.md#standalone-build) for development headers.
 
@@ -44,11 +44,11 @@ Choose one output per invocation. These examples use MP4 and raw sync streams. W
 |---|---|---|
 | ADM BWF | Default or `--adm` | One WAV with a 5.1 bed by default. Use `--trajectory-mode dense64` for a finer trajectory grid |
 | DAMF | `--damf` | `.atmos`, `.atmos.audio` and `.atmos.metadata`, with a 0.1 bed by default |
-| Speaker WAV | `--speaker-layout` | Multichannel PCM in the selected [channel order](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/dolby_equal_power_speaker_renderer/README.en.md) |
-| Binaural WAV | `--binaural` | [Rosella](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/README.en.md) stereo with the Public filterbank by default. Output includes the response tail |
+| Speaker WAV | `--speaker-layout` | Multichannel PCM in the selected [channel order](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/dolby_equal_power_speaker_renderer/README.en.md) |
+| Binaural WAV | `--binaural` | [Rosella](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/rosella_binaural_renderer/README.en.md) stereo with the Public filterbank by default. Output includes the response tail |
 | Object WAV | `--objects` | An LFE slot followed by full-band objects. Float32 waveforms precede spatial gain and carry no scene metadata |
 
-**Masters use 48 kHz, 24-bit integer PCM.** Select the bed with `--bed-layout`. Only LFE carries audio in the bed. If the programme peak exceeds unity, the exporter attenuates every track by the same amount to reach −0.1 dBFS. Each binaural mode used by an object gets one physical track. With 20 full-band objects in Mid, the default ADM has 26 tracks. If one object switches to Near and back to Mid, the total rises to 27. See the [master export guide](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/atmos_master_exporter/docs/object-export.en.md).
+**Masters use 48 kHz, 24-bit integer PCM.** Select the bed with `--bed-layout`. Only LFE carries audio in the bed. If the programme peak exceeds unity, the exporter attenuates every track by the same amount to reach −0.1 dBFS. Each binaural mode used by an object gets one physical track. With 20 full-band objects in Mid, the default ADM has 26 tracks. If one object switches to Near and back to Mid, the total rises to 27. See the [master export guide](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/atmos_master_exporter/docs/object-export.en.md).
 
 ### Levels, rendering and diagnostics
 
@@ -75,7 +75,7 @@ flowchart TB
     pcm --> objects["Object WAV"]
 ```
 
-One decoder session handles downmix decoding, A-SPX bandwidth extension and A-JOC reconstruction. The [mathematical model](module/ac4_ajoc_decoder/docs/ac4-ajoc-decoder-math.en.md) follows the signal from the core spectrum to object samples. The [C++ interface](module/ac4_ajoc_decoder/include/dekophony/ac4_ajoc_decoder.h) accepts files and packets. Shared library clients use the [C interface](module/ac4_ajoc_decoder/include/dekophony_ac4_ajoc.h) and the [object audio C ABI (Chinese)](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio-abi.md).
+One decoder session handles downmix decoding, A-SPX bandwidth extension and A-JOC reconstruction. The [mathematical model](module/ac4_ajoc_decoder/docs/ac4-ajoc-decoder-math.en.md) follows the signal from the core spectrum to object samples. The [C++ interface](module/ac4_ajoc_decoder/include/dekophony/ac4_ajoc_decoder.h) accepts files and packets. Shared library clients use the [C interface](module/ac4_ajoc_decoder/include/dekophony_ac4_ajoc.h) and the [object audio C ABI (Chinese)](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio-abi.md).
 
 ## License and references
 

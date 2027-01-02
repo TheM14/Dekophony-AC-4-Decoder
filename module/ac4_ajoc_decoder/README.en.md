@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Standalone build](#standalone-build) · [Minimal example](#minimal-example) · [Decoder session](#decoder-session-and-call-order) · [Random access](#random-access-and-checkpoints) · [Background indexing](#background-indexing) · [Object audio frames](#object-audio-frames) · [Shared library](#shared-library-session) · [Mathematical model](docs/ac4-ajoc-decoder-math.en.md) ([中文](docs/ac4-ajoc-decoder-math.md))
 
-[`dekophony::ac4::Decoder`](include/dekophony/ac4_ajoc_decoder.h) reconstructs [object audio frames](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.en.md) from 48 kHz AC-4 A-JOC Level 3 and Level 4 streams. It accepts files or consecutive packets and returns planar float32 PCM, spatial OAMD and per-object binaural modes. Processing uses double precision. The defaults keep all 64 subbands, use strict all-pass filters and leave peaks unclipped.
+[`dekophony::ac4::Decoder`](include/dekophony/ac4_ajoc_decoder.h) reconstructs [object audio frames](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio.en.md) from 48 kHz AC-4 A-JOC Level 3 and Level 4 streams. It accepts files or consecutive packets and returns planar float32 PCM, spatial OAMD and per-object binaural modes. Processing uses double precision. The defaults keep all 64 subbands, use strict all-pass filters and leave peaks unclipped.
 
 [Core decoding and A-SPX](src/core/) share a bitstream cursor and complex subband history with [A-JOC reconstruction](src/ajoc/). The [pipeline](src/pipeline.cpp) maintains filters and parameter queues for every group in one session. The [output timeline](src/timeline.cpp) combines their objects and scenes.
 
@@ -18,9 +18,9 @@ ctest --test-dir build/module -C Release --output-on-failure
 cmake --install build/module --config Release --prefix build/stage-module
 ```
 
-The module uses Dekophony's file readers, FFT and SIMD kernels. It reuses the host's Dekophony v2.3.0 targets `eac3_decoder` and `rosella_binaural_renderer` when available and builds missing dependencies from the pinned submodule. Reading object frames requires neither a master exporter nor an HRTF file.
+The module uses Dekophony's file readers, FFT and SIMD kernels. It reuses the host's Dekophony v2.3.1 targets `eac3_decoder` and `rosella_binaural_renderer` when available and builds missing dependencies from the pinned submodule. Reading object frames requires neither a master exporter nor an HRTF file.
 
-When linking the static library, match the MSVC runtime to the [upstream settings](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/cmake/DekophonyNative.cmake). Use `/MT` for Release and `/MTd` for Debug.
+When linking the static library, match the MSVC runtime to the [upstream settings](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/cmake/DekophonyNative.cmake). Use `/MT` for Release and `/MTd` for Debug.
 
 ```cmake
 add_subdirectory(path/to/Dekophony-AC-4-Decoder/module/ac4_ajoc_decoder ac4)
@@ -112,7 +112,7 @@ The [bitstream parser](src/toc.cpp) selects the first presentation of a version 
 
 ## Object audio frames
 
-[`audio::ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/include/dekophony/object_audio.h) owns its PCM and scene data. The example reuses the same frame on each read. Copy any data that must outlive the callback.
+[`audio::ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/include/dekophony/object_audio.h) owns its PCM and scene data. The example reuses the same frame on each read. Copy any data that must outlive the callback.
 
 - **Samples** `pts_samples` advances continuously from zero. Each plane contains `frame_samples` samples. The final frame and frames split at multiple scene updates may be shorter. The first frame can span several short packets when an initial headphone mode covers pre-roll. Read the reported `frame_samples`.
 - **Objects** `object_count` counts full-band objects only. `plane(0)` contains LFE. Multiple LFE signals are summed after individual gain processing. A missing LFE produces silence. Planes starting at `plane(1)` follow presentation group and declaration order. An LFE bed, when present, is the first scene entry. `audio::object_indices(scene)[j]` gives the scene index of `plane(j + 1)`. A pure bed in standard order retains its BED labels. Mixed or reordered beds use stationary objects to preserve track order. ISF is unsupported.
@@ -129,7 +129,7 @@ Use `dekophony_ac4_ajoc_sample_count` and `dekophony_ac4_ajoc_seek` for files. T
 
 Use `dekophony_ac4_ajoc_start_background_index`, `dekophony_ac4_ajoc_index_progress` and `dekophony_ac4_ajoc_cancel_background_index` for background indexing. After a successful query, inspect `dekophony_ac4_index_progress.state` and read `error` on `DEKOPHONY_AC4_INDEX_FAILED`. These additional ABI 1 symbols require a matching shared library.
 
-The [object frame ABI (Chinese)](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio-abi.md) is versioned independently. Check `dekophony_object_frame.abi_version` on every frame. Explicit binaural commands require v2. Other frames may use v1. Read `binaural_mode` only on v2 records with `has_binaural_mode` set. Otherwise keep the previous mode. Data borrowed from `read` or `pull` remains valid until the next `read`, `pull` or `destroy`.
+The [object frame ABI (Chinese)](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio-abi.md) is versioned independently. Check `dekophony_object_frame.abi_version` on every frame. Explicit binaural commands require v2. Other frames may use v1. Read `binaural_mode` only on v2 records with `has_binaural_mode` set. Otherwise keep the previous mode. Data borrowed from `read` or `pull` remains valid until the next `read`, `pull` or `destroy`.
 
 ## Tests
 

@@ -1,6 +1,6 @@
 # AC-4 A-JOC 解码与对象重建的数学模型
 
-[模块说明](../README.md) · [English equations](ac4-ajoc-decoder-math.en.md) · [解码接口](../README.md#解码会话与调用顺序) · [对象音频帧](../README.md#对象音频帧) · [对象音频数据模型](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.md)
+[模块说明](../README.md) · [English equations](ac4-ajoc-decoder-math.en.md) · [解码接口](../README.md#解码会话与调用顺序) · [对象音频帧](../README.md#对象音频帧) · [对象音频数据模型](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio.md)
 
 AC-4 A-JOC（Advanced Joint Object Coding，高级联合对象编码）用较少的下混信号和随时间、频率变化的重建参数表示一组音频对象。假设两个对象在某个频带中只保留了和信号 $x=s_1+s_2$。对任意信号 $v$， $(s_1+v,s_2-v)$ 都给出相同的 $x$。仅凭下混无法唯一恢复原始分轨。**对象重建**根据码流给出的权重和去相关参数估计各对象的波形，**对象音频元数据**（OAMD）给出它们的位置、大小、增益和双耳模式。
 
@@ -195,7 +195,7 @@ Q_k=\frac{128}{2M}\sum_{r=0}^{2M-1}u_r
 \qquad 0\le k < M .
 $$
 
-其余 $64-M$ 个子带填零。每个时隙仍保留完整的 64 维复向量，供后续高频生成和对象重建使用。 $M=48$ 时需做 96 点逆 FFT。Bluestein 算法将它化为长度至少 $2\times96-1=191$ 的卷积，补零到 256 点后即可复用 Dekophony 的[基 2 FFT](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/src/fft.cpp)。
+其余 $64-M$ 个子带填零。每个时隙仍保留完整的 64 维复向量，供后续高频生成和对象重建使用。 $M=48$ 时需做 96 点逆 FFT。Bluestein 算法将它化为长度至少 $2\times96-1=191$ 的卷积，补零到 256 点后即可复用 Dekophony 的[基 2 FFT](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/rosella_binaural_renderer/src/fft.cpp)。
 
 ---
 
@@ -515,9 +515,9 @@ $$
 
 ### 9.4 双耳渲染与母版分轨
 
-[Rosella](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/docs/rosella-binaural-math.md#23-逐对象双耳模式与滤波历史)在分析前按采样点将对象送入当前模式。Near、Mid、Far 各自保留滤波历史，Off 使用等功率立体声干声声像。切换后已有房间响应继续衰减。扬声器渲染沿用原始对象与空间场景。
+[Rosella](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/rosella_binaural_renderer/docs/rosella-binaural-math.md#23-逐对象双耳模式与滤波历史)在分析前按采样点将对象送入当前模式。Near、Mid、Far 各自保留滤波历史，Off 使用等功率立体声干声声像。切换后已有房间响应继续衰减。扬声器渲染沿用原始对象与空间场景。
 
-[母版导出器](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/atmos_master_exporter/docs/object-export.md#动态双耳模式与物理轨)按交付区间内实际出现的模式分配轨道。设床声道数为 $B_{\rm bed}$，对象 $j$ 在非空区间内使用的模式集合为 $M_j$。总轨数 $K$ 和对象模式轨的 PCM 满足
+[母版导出器](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/atmos_master_exporter/docs/object-export.md#动态双耳模式与物理轨)按交付区间内实际出现的模式分配轨道。设床声道数为 $B_{\rm bed}$，对象 $j$ 在非空区间内使用的模式集合为 $M_j$。总轨数 $K$ 和对象模式轨的 PCM 满足
 
 $$
 K=B_{\rm bed}+\sum_j |M_j|,\qquad
@@ -535,7 +535,7 @@ Mid → Near → Mid 只需两条物理轨。逐点求和可还原同一电平�
 
 ### 10.1 实现约定与对照选项
 
-前文公式采用双精度实数和复数。FFT 复乘和 QMF 窗乘复用 Dekophony 的 [SIMD 内核](https://github.com/TheM14/Dekophony/tree/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/src/simd)。可在进程启动前设置 `DEKOPHONY_SIMD=scalar` 复核标量路径。对照选项分别改变以下计算。
+前文公式采用双精度实数和复数。FFT 复乘和 QMF 窗乘复用 Dekophony 的 [SIMD 内核](https://github.com/TheM14/Dekophony/tree/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/rosella_binaural_renderer/src/simd)。可在进程启动前设置 `DEKOPHONY_SIMD=scalar` 复核标量路径。对照选项分别改变以下计算。
 
 - `--dsp-mode packed` 模拟部分定点计算，包括系数量化、预测判定和能量截断。去相关器对分母和分子残差分别量化，严格全通的证明不再直接适用。
 - `--dsp-mode published` 用于对照文献公式。例如第 5 节高频预测去掉 $1/4$ 因子，第 7 节发生衰减时分母改为 $1.5(d_t+10^{-9})$。

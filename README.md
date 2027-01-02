@@ -1,10 +1,10 @@
 # Dekophony AC-4 A-JOC Decoder
 
-[English](README.en.md) · [解码模块](module/ac4_ajoc_decoder/README.md) · [数学模型](module/ac4_ajoc_decoder/docs/ac4-ajoc-decoder-math.md) · [对象音频接口](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.md)
+[English](README.en.md) · [解码模块](module/ac4_ajoc_decoder/README.md) · [数学模型](module/ac4_ajoc_decoder/docs/ac4-ajoc-decoder-math.md) · [对象音频接口](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio.md)
 
 Dekophony AC-4 A-JOC Decoder 是一个 C++20 **AC-4 A-JOC Level 3 / Level 4** 解码器。它从 48 kHz 码流重建对象波形和空间元数据，可将对象导出为 **ADM BWF** 和 **DAMF** 母版，也可渲染为多声道扬声器或双耳耳机音频。
 
-命令行程序 `dekophony-ac4` 直接处理文件。宿主应用可单独链接 [AC-4 A-JOC Decoder](module/ac4_ajoc_decoder/README.md)，逐帧取得 [`ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/include/dekophony/object_audio.h)。同一帧中的对象波形、位置和双耳模式共用采样时钟。
+命令行程序 `dekophony-ac4` 直接处理文件。宿主应用可单独链接 [AC-4 A-JOC Decoder](module/ac4_ajoc_decoder/README.md)，逐帧取得 [`ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/include/dekophony/object_audio.h)。同一帧中的对象波形、位置和双耳模式共用采样时钟。
 
 ## 构建与运行
 
@@ -18,7 +18,7 @@ ctest --test-dir build/cli --output-on-failure
 ./build/cli/dekophony-ac4 --help
 ```
 
-Git 子模块锁定 [Dekophony v2.3.0](https://github.com/TheM14/Dekophony/commit/1a86f8bb4e303f7da4b7dc3572246d28483bde12)。请在 Git 工作树中构建。初始化子模块后即可离线构建。改用 Visual Studio 等多配置生成器时，省略 `-G Ninja`，构建加 `--config Release`，测试加 `-C Release`，程序通常位于 `build/cli/Release/`。
+Git 子模块锁定 [Dekophony v2.3.1](https://github.com/TheM14/Dekophony/commit/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb)。请在 Git 工作树中构建。初始化子模块后即可离线构建。改用 Visual Studio 等多配置生成器时，省略 `-G Ninja`，构建加 `--config Release`，测试加 `-C Release`，程序通常位于 `build/cli/Release/`。
 
 也可解压对应平台的 `dekophony-ac4_v<版本号>_<平台>.zip`，在包根目录运行 `.\dekophony-ac4.exe --version`（Windows）或 `./dekophony-ac4 --version`（Linux、macOS）。[持续集成](.github/workflows/ci.yml) 在三个平台上构建和测试程序及动态库。开发用头文件见[独立构建](module/ac4_ajoc_decoder/README.md#独立构建)。
 
@@ -44,11 +44,11 @@ Git 子模块锁定 [Dekophony v2.3.0](https://github.com/TheM14/Dekophony/commi
 |---|---|---|
 | ADM BWF | 默认或 `--adm` | 单个 WAV，默认 5.1 Bed。`--trajectory-mode dense64` 按更密的时间网格写入对象轨迹 |
 | DAMF | `--damf` | `.atmos`、`.atmos.audio` 和 `.atmos.metadata`，默认 0.1 Bed |
-| 扬声器 WAV | `--speaker-layout` | 按[布局与声道顺序](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/dolby_equal_power_speaker_renderer/README.md)输出多声道 PCM |
-| 双耳 WAV | `--binaural` | [Rosella](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/rosella_binaural_renderer/README.md) 立体声，默认 Public 滤波器组。节目结束后保留响应尾声 |
+| 扬声器 WAV | `--speaker-layout` | 按[布局与声道顺序](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/dolby_equal_power_speaker_renderer/README.md)输出多声道 PCM |
+| 双耳 WAV | `--binaural` | [Rosella](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/rosella_binaural_renderer/README.md) 立体声，默认 Public 滤波器组。节目结束后保留响应尾声 |
 | 对象 WAV | `--objects` | 首轨为 LFE 保留槽，随后为全频对象。保留未施加空间增益的 float32 波形，不含场景元数据 |
 
-**母版固定为 48 kHz、24 位整数 PCM。** `--bed-layout` 选择声床，其中只有 LFE 承载音频。节目峰值超过 1 时，全部轨道统一衰减至 −0.1 dBFS。双耳模式切换时，同一对象用过的每种模式各占一条物理轨。20 个全频对象均为 Mid 时，默认 ADM 共 26 轨。若其中一个对象从 Mid 切换到 Near 再回到 Mid，轨数为 27。详见[母版导出指南](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/module/atmos_master_exporter/docs/object-export.md)。
+**母版固定为 48 kHz、24 位整数 PCM。** `--bed-layout` 选择声床，其中只有 LFE 承载音频。节目峰值超过 1 时，全部轨道统一衰减至 −0.1 dBFS。双耳模式切换时，同一对象用过的每种模式各占一条物理轨。20 个全频对象均为 Mid 时，默认 ADM 共 26 轨。若其中一个对象从 Mid 切换到 Near 再回到 Mid，轨数为 27。详见[母版导出指南](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/module/atmos_master_exporter/docs/object-export.md)。
 
 ### 电平、渲染与诊断
 
@@ -75,7 +75,7 @@ flowchart TB
     pcm --> objects["对象 WAV"]
 ```
 
-解码器在同一会话中完成下混解码、A-SPX 带宽扩展和 A-JOC 对象重建。[数学模型](module/ac4_ajoc_decoder/docs/ac4-ajoc-decoder-math.md)推导从核心频谱到对象采样点的计算。[C++ 接口](module/ac4_ajoc_decoder/include/dekophony/ac4_ajoc_decoder.h)支持文件和逐包输入，跨动态库调用使用 [C 接口](module/ac4_ajoc_decoder/include/dekophony_ac4_ajoc.h)和[对象音频 C ABI](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio-abi.md)。
+解码器在同一会话中完成下混解码、A-SPX 带宽扩展和 A-JOC 对象重建。[数学模型](module/ac4_ajoc_decoder/docs/ac4-ajoc-decoder-math.md)推导从核心频谱到对象采样点的计算。[C++ 接口](module/ac4_ajoc_decoder/include/dekophony/ac4_ajoc_decoder.h)支持文件和逐包输入，跨动态库调用使用 [C 接口](module/ac4_ajoc_decoder/include/dekophony_ac4_ajoc.h)和[对象音频 C ABI](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio-abi.md)。
 
 ## 许可与参考资料
 

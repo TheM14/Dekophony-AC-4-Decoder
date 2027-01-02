@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [独立构建](#独立构建) · [最小调用示例](#最小调用示例) · [解码会话](#解码会话与调用顺序) · [随机访问](#随机访问与状态恢复) · [后台索引](#后台建立索引) · [对象音频帧](#对象音频帧) · [共享库 C 接口](#动态库会话) · [数学模型](docs/ac4-ajoc-decoder-math.md)（[EN](docs/ac4-ajoc-decoder-math.en.md)）
 
-[`dekophony::ac4::Decoder`](include/dekophony/ac4_ajoc_decoder.h) 从 48 kHz AC-4 A-JOC Level 3 / Level 4 码流重建[对象音频帧](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio.md)。输入可以是文件或连续的编码包。输出为平面 float32 PCM、空间 OAMD 和逐对象双耳模式。内部使用双精度，默认保留全部 64 个子带，使用严格全通滤波器，输出不限幅。
+[`dekophony::ac4::Decoder`](include/dekophony/ac4_ajoc_decoder.h) 从 48 kHz AC-4 A-JOC Level 3 / Level 4 码流重建[对象音频帧](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio.md)。输入可以是文件或连续的编码包。输出为平面 float32 PCM、空间 OAMD 和逐对象双耳模式。内部使用双精度，默认保留全部 64 个子带，使用严格全通滤波器，输出不限幅。
 
 [核心解码与 A-SPX](src/core/) 和 [A-JOC 重建](src/ajoc/)共用位流游标和复数子带历史。[解码流水线](src/pipeline.cpp)在一个会话中维护各组的滤波器和参数队列，[交付时间轴](src/timeline.cpp)合并各组的对象与场景。
 
@@ -18,9 +18,9 @@ ctest --test-dir build/module -C Release --output-on-failure
 cmake --install build/module --config Release --prefix build/stage-module
 ```
 
-模块复用 Dekophony 的文件读取、FFT 和 SIMD 实现。宿主已有 Dekophony v2.3.0 的 `eac3_decoder` 和 `rosella_binaural_renderer` 目标时直接复用，否则从固定的 Git 子模块构建。只取对象帧无需母版导出器或 HRTF 文件。
+模块复用 Dekophony 的文件读取、FFT 和 SIMD 实现。宿主已有 Dekophony v2.3.1 的 `eac3_decoder` 和 `rosella_binaural_renderer` 目标时直接复用，否则从固定的 Git 子模块构建。只取对象帧无需母版导出器或 HRTF 文件。
 
-在宿主项目中链接静态库时，MSVC 运行库应与[上游构建设置](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/cmake/DekophonyNative.cmake)一致，Release 使用 `/MT`，Debug 使用 `/MTd`。
+在宿主项目中链接静态库时，MSVC 运行库应与[上游构建设置](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/cmake/DekophonyNative.cmake)一致，Release 使用 `/MT`，Debug 使用 `/MTd`。
 
 ```cmake
 add_subdirectory(path/to/Dekophony-AC-4-Decoder/module/ac4_ajoc_decoder ac4)
@@ -112,7 +112,7 @@ dekophony::Status seek_for_playback(dekophony::ac4::Decoder& decoder, uint64_t f
 
 ## 对象音频帧
 
-[`audio::ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/include/dekophony/object_audio.h) 拥有 PCM 和场景。示例每次读取复用同一帧，跨回调保留数据时需要复制。
+[`audio::ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/include/dekophony/object_audio.h) 拥有 PCM 和场景。示例每次读取复用同一帧，跨回调保留数据时需要复制。
 
 - **采样**　`pts_samples` 从 0 连续递增。每个平面有 `frame_samples` 个采样点，末帧和因多次场景更新而拆开的帧可能较短。若首个双耳命令覆盖多个短包的预卷，首帧可跨包，按 `frame_samples` 读取。
 - **对象**　`object_count` 只计全频对象。`plane(0)` 为 LFE，多路 LFE 分别施加电平后相加，缺少时填零。`plane(1)` 起按呈现组和组内声明顺序排列。有 LFE 时场景首项为 LFE Bed。`audio::object_indices(scene)[j]` 给出 `plane(j + 1)` 对应的场景下标。按标准顺序排列的纯床保留 BED 标签。混合或乱序的床用固定坐标对象保持原轨序。暂不支持 ISF。
@@ -129,7 +129,7 @@ dekophony::Status seek_for_playback(dekophony::ac4::Decoder& decoder, uint64_t f
 
 后台索引使用 `dekophony_ac4_ajoc_start_background_index`、`dekophony_ac4_ajoc_index_progress` 和 `dekophony_ac4_ajoc_cancel_background_index`。查询成功后检查 `dekophony_ac4_index_progress.state`，在 `DEKOPHONY_AC4_INDEX_FAILED` 时读取 `error`。这些函数是 ABI 1 的新增符号，使用时需配套共享库。
 
-[对象帧 ABI](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/docs/object-audio-abi.md) 单独版本化。每次按 `dekophony_object_frame.abi_version` 读取，显式双耳命令使用 v2，其他帧可使用 v1。仅当帧为 v2 且 `has_binaural_mode` 置位时读取 `binaural_mode`，其余情况沿用前值。`read` 和 `pull` 借出的数据在下次 `read`、`pull` 或 `destroy` 前有效。
+[对象帧 ABI](https://github.com/TheM14/Dekophony/blob/d51cebb23ea48dcf3f6d090d4f7184ebe0b9c2fb/docs/object-audio-abi.md) 单独版本化。每次按 `dekophony_object_frame.abi_version` 读取，显式双耳命令使用 v2，其他帧可使用 v1。仅当帧为 v2 且 `has_binaural_mode` 置位时读取 `binaural_mode`，其余情况沿用前值。`read` 和 `pull` 借出的数据在下次 `read`、`pull` 或 `destroy` 前有效。
 
 ## 测试
 
