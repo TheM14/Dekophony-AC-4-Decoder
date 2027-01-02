@@ -245,13 +245,19 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
         if (header.get()) common = read_common(header);
         if (header.get()) timing = read_timing(header);
     }
-    auto down = timing;
+    // A present timing table may have zero updates on a dependent frame.
+    const auto* shared = timing ? &*timing : nullptr;
+    const auto* down = shared;
+    std::vector<Timing> local;
     if (!s.fixed) {
-        if (b.get()) down = read_timing(b);
-        require(!down.empty(), "missing downmix timing");
+        if (b.get()) {
+            local = read_timing(b);
+            down = &local;
+        }
+        require(down && (!s.iframe || !down->empty()), "missing downmix timing");
         for (int j = 0; j < s.inputs + s.lfe; ++j) {
             Object unused;
-            for (size_t i = 0; i < down.size(); ++i)
+            for (size_t i = 0; i < down->size(); ++i)
                 block(b, unused, 0, !i && s.iframe, j || !s.lfe);
         }
         if (alternative) alternatives(b, s.inputs + s.lfe, s.lfe);
@@ -267,11 +273,16 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
     if (!keep)
         for (int i = 0; i < dialogue * s.inputs; ++i)
             if (b.get() && b.get(3) != 7) b.skip(1);
-    auto up = b.get() ? read_timing(b) : (b.get() || timing.empty() ? down : timing);
-    require(!up.empty() && (s.fixed || up.size() == down.size()), "inconsistent upmix timing");
+    const auto* up = shared;
+    if (b.get()) {
+        local = read_timing(b);
+        up = &local;
+    } else if (b.get() || !shared)
+        up = down;
+    require(up && (!s.iframe || !up->empty()), "missing upmix timing");
     objects.resize(s.outputs + s.lfe);
     std::vector<Event> events;
-    for (auto t : up) {
+    for (auto t : *up) {
         auto& ev = events.emplace_back();
         ev.offset = t.offset;
         ev.duration = t.ramp;

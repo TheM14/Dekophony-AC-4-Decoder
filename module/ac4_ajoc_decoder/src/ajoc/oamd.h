@@ -16,7 +16,7 @@ struct Oamd {
     struct Timing {
         int offset = 0, ramp = 0;
     };
-    std::vector<Timing> timing;
+    std::optional<std::vector<Timing>> timing;
     OamdCommon common;
     std::vector<Object> objects;
     int dialogue = 0;

@@ -75,6 +75,61 @@ void check_object_gains() {
     require(!c[0].states[2].gain_q && !c[1].states[2].gain_q, "gain copy after inactivity and mute");
 }
 
+void check_object_timing() {
+    Oamd oamd;
+    MatrixParser matrices;
+    Mixing mixing;
+    Stream s;
+    s.inputs = s.outputs = 1;
+    constexpr int shared = -1, derive = -2;
+    auto read = [&](int down, int up) {
+        Writer w;
+        auto timing = [&](int updates) {
+            w.put(updates, 4);
+            for (int i = 0; i < updates; ++i) w.put(i << 6, 8);
+        };
+        w.put(1);
+        timing(down);
+        for (int i = 0; i < down; ++i) w.put(2, 2);  // inactive downmix
+        w.put(0);  // no extension
+        w.put(1, 7);  // no branches or matrix points, predictor reset
+        w.put(0, 2);  // no dialogue configuration
+        w.put(up >= 0);
+        if (up >= 0)
+            timing(up);
+        else
+            w.put(up == derive);
+        int updates = up == derive ? down : up == shared ? 0 : up;
+        for (int i = 0; i < updates; ++i) w.put(2, 2);  // inactive upmix
+        Bits bits(w.data);
+        auto events = oamd.parse(bits, s, false, matrices, mixing);
+        require(bits.pos() == w.bit && int(events.size()) == updates, "OAMD timing");
+        if (updates == 2) require(events[1].offset == 512, "second upmix update");
+    };
+    s.iframe = true;
+    read(1, 1);
+    s.iframe = false;
+    read(1, 2);
+    read(0, 1);
+    read(1, 0);
+    read(0, 0);
+    Writer header;
+    header.put(1, 2);  // shared timing with no updates
+    header.put(0, 4);
+    s.metadata = header.data;
+    read(1, shared);
+    s.metadata = {};
+    read(2, derive);
+    s.iframe = true;
+    bool rejected = false;
+    try {
+        read(1, 0);
+    } catch (const dekophony::Status&) {
+        rejected = true;
+    }
+    require(rejected, "zero updates on independent frame");
+}
+
 void check_headphones() {
     using Mode = dekophony::audio::BinauralMode;
     auto header = [](int operation) {
@@ -508,6 +563,7 @@ int main() {
         check_checkpoints();
         check_matrix_history();
         check_object_gains();
+        check_object_timing();
         check_headphones();
         check_shared_subbands();
         auto a = packet(0, false), b = packet(1, true);
