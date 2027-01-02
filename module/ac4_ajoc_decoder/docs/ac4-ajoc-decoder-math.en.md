@@ -274,7 +274,7 @@ Time interleaving preserves selected slots. Frequency interleaving may add the o
 
 ### 6.1 From parameter bands to 64 subbands
 
-The [matrix parser](../src/ajoc/matrices.cpp) reads zero to two targets per frame. Each target specifies a starting slot and a duration of 1–64 slots. The number of decorrelation branches $J$ ranges from 0 to 7. Object presence, branch enables and sparse masks determine which coefficients consume bits. Omitted rows at a target are zero.
+The [matrix parser](../src/ajoc/matrices.cpp) reads zero to two targets per frame. Each target specifies a starting slot and a duration of 1–64 slots. The number of decorrelation branches $J$ ranges from 0 to 7. Object presence, branch enables and sparse masks determine which coefficients consume bits. Omitted rows at a target are zero. Sparse matrices skip disabled branches. For dense matrices the decoder first tries omitting disabled columns. If the matrix, dialogue or object metadata fails to parse, the decoder retries from the original predictors with all columns as in Part 2 §6.2.5.3. The retry must parse the complete suffix with less than one byte remaining. Disabled columns can update differential references but have zero synthesis gain.
 
 The available parameter band counts are $23,15,12,9,7,5,3,1$. The [band map](../src/ajoc/ajoc_tables.h) assigns subband $k$ to parameter band $b(k)$. Let $q_b$ be the quantized code, $z$ the zero point and $\Delta$ the step. The [coefficient decoding process in Part 2](https://www.etsi.org/deliver/etsi_ts/103100_103199/10319002/01.03.01_60/ts_10319002v010301p.pdf#page=83) gives the real weight
 
@@ -425,7 +425,7 @@ Packet boundaries retain the required ten internal samples on each side. Only th
 
 ### 9.1 Effective command sample
 
-The [OAMD parser](../src/ajoc/oamd.cpp) maintains common configuration, downmix timing and upmix object state separately. Upmix timing may be explicit or inherited from common or downmix timing. With element offset $e$ and six-bit block code $q$, the within-frame offset is $u=e+32q$. Let $B$ be the MP4 edit start on the output grid, with $B=0$ for raw streams. A command from coded frame $f$ takes effect at sample
+The [OAMD parser](../src/ajoc/oamd.cpp) maintains common configuration, downmix timing and upmix object state separately. Upmix timing may be explicit or inherited from common or downmix timing. Each side reads its own block count. A dependent packet can explicitly signal zero updates while the existing scene and ramps continue. An independent packet clears the previous dialogue configuration. With element offset $e$ and six-bit block code $q$, the within-frame offset is $u=e+32q$. Let $B$ be the MP4 edit start on the output grid, with $B=0$ for raw streams. A command from coded frame $f$ takes effect at sample
 
 $$
 t=\left\lfloor\frac{U(fN+A)+V/2}{V}\right\rfloor+u-B .
@@ -433,7 +433,7 @@ $$
 
 Only the frame origin is converted. Offsets and ramp durations already count delivered samples. For example, the default internal origin at index 1 is $960+577=1537$. Its output origin is $\lfloor(25\times1537+12)/24\rfloor=1601$. A 64-sample offset in frame zero of an uncut stream therefore lands at $1601+64=1665$.
 
-The [object frame](../README.en.md#object-audio-frames) carries the exact time as `pts_samples + blocks[0].block_offset_samples`. For adjacent commands $t_1 < t_2$ within the same PCM interval, the split at $t_1+\lceil(t_2-t_1)/2\rceil$ gives each slice at most one scene update. Every PCM sample belongs to exactly one slice.
+The [object frame](../README.en.md#object-audio-frames) carries spatial time as `pts_samples + blocks[0].block_offset_samples + object_delay_samples`. When an initial headphone mode covers pre-roll, the first block offset is zero and the spatial delay places the target at its original time. For adjacent commands $t_1 < t_2$ within the same PCM interval, the split at $t_1+\lceil(t_2-t_1)/2\rceil$ gives each slice at most one scene update. Every PCM sample belongs to exactly one slice.
 
 ### 9.2 Position, gain and ramps across groups
 
@@ -445,7 +445,9 @@ y=\frac{\max(0,5y_c+e_y)}{310},\qquad
 z=\frac{5z_c+e_z}{75}.
 $$
 
-The shared scene quantizes coordinates and size with $Q(v)=\mathop{\mathrm{round}}(32767\mathop{\mathrm{clamp}}(v,-1,1))$. Gain $G$ in dB maps to the integer $\mathop{\mathrm{round}}(4096\times10^{G/20})$. Unity is 4096 and silence is zero.
+The shared scene quantizes coordinates and size with $Q(v)=\mathop{\mathrm{round}}(32767\mathop{\mathrm{clamp}}(v,-1,1))$. Gain $G$ in dB maps to the integer $\mathop{\mathrm{round}}(4096\times10^{G/20})$. Unity is 4096 and silence is zero. Gain code `11` copies the resolved gain of the preceding object in the same update block, including a default, held or muted value. The decoder uses silence when there is no predecessor.
+
+For an upmix containing a bed, metadata follows reconstruction order. Pseudocode 15 in Part 2 §5.7.2.3 inserts LFE after the declared left, right and centre channels. Gain copies follow that order. The delivered frame moves LFE and its trim bypass flag to slot zero.
 
 Simultaneous path updates with equal durations retain their original targets and durations. For asynchronous updates, the timeline takes the union of commands and ramp endpoints. A continuous attribute moving from $v_0$ to $v_1$ over $R>0$ samples starting at $t_0$ has value at boundary $n$ given by
 
@@ -482,7 +484,7 @@ The last command holds to the program end. An absent `binaural_mode` preserves t
 
 | Command | Uncut, $B=0$ | First packet removed, $B=2048$ |
 |---|---|---|
-| Near | 0 covers pre-roll. The duplicate at 1601 is omitted | Ends before the cut |
+| Near | 0 covers pre-roll. Position and gain apply at 1601 | Ends before the cut |
 | Off | $1601+31=1632$ | 0 inherits the active state at the cut |
 | Far | $2048+1601=3649$ | $3649-2048=1601$ |
 

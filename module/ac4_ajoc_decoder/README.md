@@ -114,10 +114,10 @@ dekophony::Status seek_for_playback(dekophony::ac4::Decoder& decoder, uint64_t f
 
 [`audio::ObjectAudioFrame`](https://github.com/TheM14/Dekophony/blob/1a86f8bb4e303f7da4b7dc3572246d28483bde12/include/dekophony/object_audio.h) 拥有 PCM 和场景。示例每次读取复用同一帧，跨回调保留数据时需要复制。
 
-- **采样**　`pts_samples` 从 0 连续递增。每个平面有 `frame_samples` 个采样点，末帧和因多次场景更新而拆开的帧可能较短。
-- **对象**　`object_count` 只计全频对象。`plane(0)` 为 LFE，多路 LFE 分别施加电平后相加，缺少时填零。`plane(1)` 起按呈现组和组内声明顺序排列。有 LFE 时场景首项为 LFE Bed。`audio::object_indices(scene)[j]` 给出 `plane(j + 1)` 对应的场景下标。
-- **时序**　`metadata` 为空时延续已有场景。命令的绝对采样点为 `pts_samples + blocks[0].block_offset_samples`，已包含元素偏移。`outer_offset` 和 `object_delay_samples` 均为零。
-- **[双耳模式](docs/ac4-ajoc-decoder-math.md#93-双耳模式的覆盖与保持)**　`ObjectRenderState::binaural_mode` 有值时在命令采样点切换，缺省时保持上一值。位置、大小和增益仍按各自的渐变规则变化。LFE 不携带双耳命令。
+- **采样**　`pts_samples` 从 0 连续递增。每个平面有 `frame_samples` 个采样点，末帧和因多次场景更新而拆开的帧可能较短。若首个双耳命令覆盖多个短包的预卷，首帧可跨包，按 `frame_samples` 读取。
+- **对象**　`object_count` 只计全频对象。`plane(0)` 为 LFE，多路 LFE 分别施加电平后相加，缺少时填零。`plane(1)` 起按呈现组和组内声明顺序排列。有 LFE 时场景首项为 LFE Bed。`audio::object_indices(scene)[j]` 给出 `plane(j + 1)` 对应的场景下标。按标准顺序排列的纯床保留 BED 标签。混合或乱序的床用固定坐标对象保持原轨序。暂不支持 ISF。
+- **时序**　`metadata` 为空时延续已有场景。空间命令的绝对采样点为 `pts_samples + blocks[0].block_offset_samples + object_delay_samples`。`outer_offset` 始终为零。只有首帧的非 Mid 双耳模式需要覆盖预卷时，`object_delay_samples` 才可能非零。
+- **[双耳模式](docs/ac4-ajoc-decoder-math.md#93-双耳模式的覆盖与保持)**　`ObjectRenderState::binaural_mode` 有值时在命令采样点切换，缺省时保持上一值。若 `pts_samples` 和块偏移均为零，初始模式从采样点 0 生效，无需加上空间延迟。位置、大小和增益仍按各自的渐变规则变化。LFE 不携带双耳命令。
 
 公共场景采用首份适用的节目 trim，逐对象 trim bypass 最多保存 16 个槽位。屏幕比例、深度、距离等 AC-4 专用字段没有完整的公共表示。
 
