@@ -1,5 +1,6 @@
 #include "timeline.h"
 #include "core/kaiser.h"
+#include "foundation/bed_channels.h"
 #include <numbers>
 
 namespace dekophony::ac4::detail {
@@ -40,6 +41,27 @@ ObjectRenderState interpolate(const ObjectRenderState& a, const ObjectRenderStat
     for (int j = 0; j < 3; ++j) out.size_q[j] = uint16_t(mix(a.size_q[j], b.size_q[j]));
     out.divergence_q = uint16_t(mix(a.divergence_q, b.divergence_q));
     return out;
+}
+// The shared renderers and ADM writer resolve a fixed bed in channel-mask
+// order. Keep mixed groups, repeated labels and explicit permutations in
+// their original PCM slots by using stationary objects in those cases.
+bool fixed_bed(const Pipeline& decoder) {
+    int previous = -1;
+    for (const auto& path : decoder.paths) {
+        if (int(path.upmix_bed.size()) != path.outputs) return false;
+        for (auto label : path.upmix_bed) {
+            if (int(label) <= previous) return false;
+            previous = int(label);
+        }
+    }
+    return true;
+}
+void set_position(ObjectRenderState& render, BedChannel label) {
+    const auto& xyz = bed::spec_of(label)->xyz;
+    render.qx = int(std::lround(32767 * (1 + xyz[0]) / 2));
+    render.qy = int(std::lround(32767 * (1 - xyz[1]) / 2));
+    render.qz = int(std::lround(32767 * xyz[2]));
+    render.enable_elevation = render.qz != 0;
 }
 }  // namespace
 
@@ -125,13 +147,22 @@ Scene Timeline::scene(const Pipeline& decoder, int64_t tick, int duration) {
     s.ramp_duration_samples = duration;
     s.blocks.push_back({0, uint32_t(duration)});
     auto& program = s.program;
-    program.dynamic_object_only = program.content_dynamic = true;
-    program.num_dynamic_objects = decoder.objects;
+    program.content_bed = fixed_bed(decoder);
+    program.dynamic_object_only = program.content_dynamic = !program.content_bed;
+    if (program.content_dynamic) program.num_dynamic_objects = decoder.objects;
     program.lfe_present = decoder.lfe;
     if (decoder.lfe) {
         program.num_bed_objects = 1;
         program.bed_labels = {BedChannel::kLfe};
         s.objects[0].kind = ObjectKind::kBed;
+    }
+    if (program.content_bed) {
+        for (const auto& path : decoder.paths)
+            program.bed_labels.insert(program.bed_labels.end(), path.upmix_bed.begin(),
+                                      path.upmix_bed.end());
+        program.num_bed_objects = s.object_count;
+        program.bed_mask = bed::channel_mask(program);
+        for (auto& object : s.objects) object.kind = ObjectKind::kBed;
     }
     int first = decoder.lfe;
     bool have_lfe = false;
@@ -158,6 +189,8 @@ Scene Timeline::scene(const Pipeline& decoder, int64_t tick, int duration) {
             int index = lfe ? 0 : first++;
             have_lfe |= lfe;
             s.objects[index].blocks.push_back({ev.states[j]});
+            if (!lfe && !program.content_bed && j - path.lfe < int(path.upmix_bed.size()))
+                set_position(s.objects[index].blocks.back().render, path.upmix_bed[j - path.lfe]);
             // Changes are discrete at the command time, even when this scene
             // describes a later ramp endpoint. Resolve holds after edit cuts.
             auto& mode = s.objects[index].blocks.back().render.binaural_mode;

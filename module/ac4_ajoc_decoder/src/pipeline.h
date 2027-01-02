@@ -23,6 +23,7 @@ struct PathSyntax {
     };
     int group = 0, slot = 0, inputs = 0, outputs = 0;
     bool fixed = false, lfe = false;
+    Bed upmix_bed;
     Config config;
     SpxParser spx;
     Oamd oamd;

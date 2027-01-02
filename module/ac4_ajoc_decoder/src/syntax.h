@@ -118,8 +118,12 @@ struct OamdCommon {
     std::optional<audio::BinauralMode> forced_mode;
 };
 OamdCommon read_common(Bits& b);
+// Only full-band signals are assigned here. An empty list denotes DYN.
+using Bed = std::vector<audio::BedChannel>;
+Bed read_assignment(Bits& b, int signals);
 struct Stream {
     std::optional<OamdCommon> common;
+    Bed downmix_bed, upmix_bed;
     int group = 0, slot = 0, inputs = 0, outputs = 0;
     bool lfe = false, fixed = false, iframe = false;
     Bytes audio, metadata;

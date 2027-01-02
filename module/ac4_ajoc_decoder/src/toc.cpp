@@ -1,4 +1,5 @@
 #include "syntax.h"
+#include "foundation/bed_channels.h"
 #include <set>
 
 namespace dekophony::ac4::detail {
@@ -23,6 +24,38 @@ Bytes sync_payload(Bytes& data) {
     return result;
 }
 
+Bed read_assignment(Bits& b, int signals) {
+    if (b.get()) return {};
+    require(!b.get(), "A-JOC ISF objects are unsupported", DEKOPHONY_ERR_NOT_SUPPORTED);
+    Bed channels;
+    bool preset = b.get() != 0;
+    if (preset || b.get()) {
+        // Tables 63 and 65. Expand the standard pairs in speaker order.
+        // LFE and LFE2 in either mask are ignored: b_lfe is independent.
+        if (preset || !b.get()) {
+            constexpr int lr = 1, lrc = lr | 2, side = lrc | 8, rear = side | 16;
+            constexpr int top = 64, heights = 32 | 128;
+            constexpr int codes[] = {lr, lrc, side, side | top, side | heights,
+                                     rear, rear | top, rear | heights};
+            constexpr int groups[] = {3, 4, 0, 3 << 4, 3 << 6, 3 << 8, 3 << 10, 3 << 12, 3 << 14, 0};
+            int flags = preset ? codes[b.get(3)] : b.get(10);
+            int mask = 0;
+            for (int i = 0; i < 10; ++i)
+                if (flags & (1 << i)) mask |= groups[i];
+            channels = bed::object_channels(mask);
+        } else
+            channels = bed::object_channels(b.get(17));
+    } else {
+        int count = signals == 1 ? 1 : 1 + b.get(std::bit_width(unsigned(signals - 1)));
+        for (int i = 0; i < count; ++i) {
+            auto label = static_cast<audio::BedChannel>(b.get(4));
+            if (label != audio::BedChannel::kLfe) channels.push_back(label);
+        }
+    }
+    // Section 6.3.2.8.1 permits dynamic signals after the static prefix.
+    require(int(channels.size()) <= signals, "too many A-JOC bed assignments");
+    return channels;
+}
 namespace {
 void emdf(Bits& b) {
     b.ext(2);
@@ -72,15 +105,6 @@ Presentation presentation(Bits& b, int rate) {
         for (int i = b.count(); i; --i) emdf(b);
     return p;
 }
-void assignment(Bits& b, int signals) {
-    if (b.get()) return;
-    if (b.get() || b.get())
-        b.skip(3);
-    else if (b.get())
-        b.skip(b.get() ? 17 : 10);
-    else
-        b.skip(4 * (1 + b.get(std::bit_width(unsigned(signals - 1)))));
-}
 struct Group {
     int metadata = -1;
     std::vector<Stream> streams;
@@ -105,11 +129,11 @@ Group group(Bits& b, int id, int factor) {
         s.lfe = b.get() != 0;
         s.fixed = b.get() != 0;
         s.inputs = s.fixed ? 5 : 1 + b.get(4);
-        if (!s.fixed) assignment(b, s.inputs);
+        if (!s.fixed) s.downmix_bed = read_assignment(b, s.inputs);
         if (b.get()) s.common = read_common(b);
         s.outputs = 1 + b.ext(4, 3);
         require(s.outputs <= 128, "invalid A-JOC output count");
-        assignment(b, s.outputs);
+        s.upmix_bed = read_assignment(b, s.outputs);
         require(!b.get(), "unsupported sample rate multiplier");
         if (b.get()) {
             b.skip(2);

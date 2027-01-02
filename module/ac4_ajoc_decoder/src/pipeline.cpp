@@ -31,7 +31,8 @@ Ints input_order(int inputs, int next, bool lfe) {
 }
 }  // namespace
 PathSyntax::PathSyntax(const Stream& s)
-    : group(s.group), slot(s.slot), inputs(s.inputs), outputs(s.outputs), fixed(s.fixed), lfe(s.lfe) {}
+    : group(s.group), slot(s.slot), inputs(s.inputs), outputs(s.outputs), fixed(s.fixed), lfe(s.lfe),
+      upmix_bed(s.upmix_bed) {}
 
 void PathSyntax::advance(const Control& control, int next, int64_t frame, Clock clock) {
     for (const auto& p : control.matrix.points)
@@ -167,7 +168,7 @@ Packet Pipeline::decode(Bytes payload, bool scan) {
         auto& path = paths[i];
         auto& s = info.streams[i];
         require(path.group == s.group && path.slot == s.slot && path.outputs == s.outputs &&
-                    path.lfe == s.lfe && path.fixed == s.fixed,
+                    path.lfe == s.lfe && path.fixed == s.fixed && path.upmix_bed == s.upmix_bed,
                 "A-JOC layout changed");
         if (s.inputs != path.inputs) {
             require(

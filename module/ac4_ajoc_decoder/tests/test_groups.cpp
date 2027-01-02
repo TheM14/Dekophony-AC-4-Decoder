@@ -1,5 +1,5 @@
 #include "dekophony/ac4_ajoc_decoder.h"
-#include "pipeline.h"
+#include "timeline.h"
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -228,6 +228,109 @@ void check_matrix_history() {
     update(parser, 0);
     update(parser, 0);
     require(update(parser, 1).points[0].dry[0][0] == 0., "first matrix reference after gap");
+}
+
+void check_beds() {
+    using namespace dekophony::audio;
+    using C = BedChannel;
+    auto read = [](int bits, int width, int channels) {
+        Writer w;
+        w.put(bits, width);
+        Bits b(w.data);
+        auto bed = read_assignment(b, channels);
+        require(b.pos() == w.bit, "bed assignment length");
+        return bed;
+    };
+    Bed five{C::kLeft, C::kRight, C::kCenter, C::kLeftSurround, C::kRightSurround};
+    // The two masks also signal LFE and LFE2, ignored in A-JOC.
+    require(read(0b001010, 6, 5) == five && read((2 << 10) | 0x20f, 15, 5) == five &&
+                read((3 << 17) | 0x1003f, 22, 5) == five &&
+                read((4 << 20) | 0x01245, 27, 5) == five &&
+                read(13, 8, 1) == Bed{C::kTopBackRight} &&
+                read(0b001000, 6, 8) == Bed{C::kLeft, C::kRight},
+            "A-JOC bed channel order");
+    try {
+        read(0b01000, 5, 4);
+        require(false, "ISF decoded as a bed");
+    } catch (const dekophony::Status& e) {
+        require(e.code() == DEKOPHONY_ERR_NOT_SUPPORTED, "wrong ISF status");
+    }
+    Stream s;
+    s.iframe = s.lfe = true;
+    s.inputs = 2;
+    s.outputs = 5;
+    s.downmix_bed = read(0b001000, 6, 2);
+    s.upmix_bed = five;
+    Writer w;
+    auto fixed = [&](int count) {
+        w.put(0b011, 3);  // L: active bed, default gain, no position
+        w.put(0x60, 12);  // one byte, Far
+        for (int i = 1; i <= count; ++i) {
+            if (i == 3) {
+                w.put(20, 10);  // LFE after L, R, C: -6 dB
+                w.put(1);
+                w.put(0x80, 12);  // trim bypass
+            } else if (i == 4)
+                w.put(6, 6);  // Ls copies the preceding LFE gain
+            else
+                w.put(2, 3);
+        }
+        w.put(1 << 2, 7);  // one alternative, individual gains
+        for (int i = 0; i <= count; ++i) w.put(64 + i, 7);
+        w.put(0);
+    };
+    w.put(0b10001, 5);  // one downmix update
+    w.put(0, 8);
+    fixed(s.inputs);
+    w.put(0);  // no extension
+    w.put(1, 11);  // no branches or matrix points, predictor reset
+    w.put(0b0101, 4);  // no dialogue update, derive timing
+    fixed(s.outputs);
+    Bits b(w.data);
+    Oamd oamd;
+    MatrixParser matrices;
+    Mixing mixing;
+    auto events = oamd.parse(b, s, true, matrices, mixing);
+    require(b.pos() == w.bit && events.size() == 1, "bed OAMD length");
+    require(!events[0].states[0].binaural_mode && events[0].states[1].binaural_mode == BinauralMode::Far,
+            "bed and LFE headphone commands");
+    auto scene = [&](bool mixed) {
+        Pipeline p;
+        p.frames = 1;
+        p.lfe = true;
+        p.objects = 5 + mixed;
+        Packet packet;
+        if (mixed) {
+            Stream dyn;
+            dyn.inputs = dyn.outputs = 1;
+            p.paths.emplace_back(dyn, p.clock);
+            Event e;
+            e.states.resize(1);
+            packet.metadata.push_back({e});
+        }
+        p.paths.emplace_back(s, p.clock);
+        packet.metadata.push_back(events);
+        packet.pcm.resize(p.objects + 1, Reals(p.clock.length));
+        Timeline timeline;
+        timeline.accept(p, std::move(packet));
+        timeline.finish(p, Planes(p.objects + 1, Reals(p.trim())));
+        return timeline.output.back().metadata.value();
+    };
+    auto bed = scene(false);
+    five.insert(five.begin(), C::kLfe);
+    require(bed.program.bed_labels == five && bed.program.bed_mask == 63 && bed.program.content_bed &&
+                bed.program.num_bed_objects == 6 && bed.program.num_dynamic_objects == -1 &&
+                object_indices(bed) == std::vector<uint32_t>{1, 2, 3, 4, 5} &&
+                bed.objects[0].blocks[0].render.gain_q == 2053 &&
+                bed.objects[1].blocks[0].render.gain_q == 4096 &&
+                bed.objects[4].blocks[0].render.gain_q == 2053 &&
+                bed.trim.disable_per_object[0] && !bed.trim.disable_per_object[3],
+            "fixed bed layout and LFE");
+    auto mixed = scene(true);
+    require(mixed.program.num_dynamic_objects == 6 && mixed.objects[2].blocks[0].render.qx == 0 &&
+                mixed.objects[3].blocks[0].render.qx == 32767 &&
+                mixed.objects[3].blocks[0].render.qy == 0,
+            "mixed group track order and speaker positions");
 }
 
 // One silent mono ASF long window. A direct position update is sufficient
@@ -572,6 +675,7 @@ int main() {
         check_object_timing();
         check_headphones();
         check_shared_subbands();
+        check_beds();
         auto a = packet(0, false), b = packet(1, true);
         Levels levels;
         for (auto* data : {&a, &b}) {

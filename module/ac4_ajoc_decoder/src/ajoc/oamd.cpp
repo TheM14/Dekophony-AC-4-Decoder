@@ -209,7 +209,7 @@ bool block(Bits& b, Oamd::Object& obj, int previous_gain, bool independent, bool
         }
         b.finish(end);
     }
-    if (dynamic) r.binaural_mode = mode;
+    r.binaural_mode = mode;
     r.qx = q15(std::max(0, 5 * obj.x + ext[0]) / 310.);
     r.qy = q15(std::max(0, 5 * obj.y + ext[1]) / 310.);
     r.qz = q15((5 * obj.z + ext[2]) / 75.);
@@ -221,7 +221,7 @@ bool block(Bits& b, Oamd::Object& obj, int previous_gain, bool independent, bool
     return disable;
 }
 
-void alternatives(Bits& b, int count, bool lfe) {
+void alternatives(Bits& b, int count, int fixed) {
     b.skip(1);
     b.ext(2);
     for (int sets = b.ext(2); sets; --sets) {
@@ -229,7 +229,7 @@ void alternatives(Bits& b, int count, bool lfe) {
             int points = b.get() ? 1 : count;
             for (int j = 0; j < points; ++j) {
                 if (b.get()) b.skip(6);
-                if ((j || !lfe) && b.get()) b.skip(17);
+                if (j >= fixed && b.get()) b.skip(17);
             }
         }
         if (b.get()) b.skip(8u * (1 + b.var(2)));
@@ -255,12 +255,13 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
             down = &local;
         }
         require(down && (!s.iframe || !down->empty()), "missing downmix timing");
+        int fixed = int(s.downmix_bed.size()) + s.lfe;
         for (int j = 0; j < s.inputs + s.lfe; ++j) {
             Object unused;
             for (size_t i = 0; i < down->size(); ++i)
-                block(b, unused, 0, !i && s.iframe, j || !s.lfe);
+                block(b, unused, 0, !i && s.iframe, j >= fixed);
         }
-        if (alternative) alternatives(b, s.inputs + s.lfe, s.lfe);
+        if (alternative) alternatives(b, s.inputs + s.lfe, fixed);
         if (b.get()) b.skip(8u * (b.var(3) + 1));
     }
     mixing = matrices.parse(b, s.inputs, s.outputs, expand);
@@ -290,14 +291,25 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
         ev.distribute = common.distribute;
         if (ev.trim) ev.trim->object_count = uint32_t(objects.size());
     }
+    int fixed = int(s.upmix_bed.size()) + s.lfe;
+    // Sections 5.7.2.3 and 6.3.9.4.1: OAMD follows the reconstructed signals.
+    // LFE follows the declared front speakers, before the rest of the bed.
+    size_t lfe = 0;
+    if (s.lfe && !s.upmix_bed.empty()) {
+        using C = audio::BedChannel;
+        for (auto label : {C::kLeft, C::kRight, C::kCenter})
+            if (std::find(s.upmix_bed.begin(), s.upmix_bed.end(), label) != s.upmix_bed.end()) ++lfe;
+    }
     for (size_t j = 0; j < objects.size(); ++j)
         for (size_t i = 0; i < events.size(); ++i) {
             auto& ev = events[i];
             auto& obj = objects[j];
             // Table 101 copies the adjacent object's resolved gain at this update.
             int previous = ev.states.empty() ? 0 : ev.states.back().gain_q;
-            bool disable = block(b, obj, previous, !i && s.iframe, j || !s.lfe);
-            if ((j || !s.lfe) && common.forced_mode)
+            bool disable = block(b, obj, previous, !i && s.iframe, int(j) >= fixed);
+            if (s.lfe && j == lfe)
+                obj.render.binaural_mode.reset();
+            else if (common.forced_mode)
                 obj.render.binaural_mode = common.forced_mode;
             ev.states.push_back(obj.render);
             if (disable && j < audio::kMaxSlots) {
@@ -305,7 +317,18 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
                 ev.trim->disable_per_object[j] = true;
             }
         }
-    if (alternative) alternatives(b, int(objects.size()), s.lfe);
+    if (alternative) alternatives(b, int(objects.size()), fixed);
+    // Keep prediction and gain copies in bitstream order. Only the delivered
+    // events use the decoder's LFE-first PCM order.
+    if (lfe)
+        for (auto& ev : events) {
+            auto first = ev.states.begin();
+            std::rotate(first, first + lfe, first + lfe + 1);
+            if (ev.trim) {
+                auto flags = ev.trim->disable_per_object;
+                std::rotate(flags, flags + lfe, flags + lfe + 1);
+            }
+        }
     return events;
 }
 }  // namespace dekophony::ac4::detail
