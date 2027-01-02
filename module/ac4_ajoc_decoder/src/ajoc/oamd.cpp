@@ -265,9 +265,9 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
     }
     mixing = matrices.parse(b, s.inputs, s.outputs, expand);
     bool cfg = b.get() != 0, keep = b.get() != 0;
+    if (s.iframe || cfg) dialogue = 0;
     if (cfg) {
         b.skip(2);
-        dialogue = 0;
         for (int j = 0; j < s.outputs; ++j) dialogue += b.get();
     }
     if (!keep)

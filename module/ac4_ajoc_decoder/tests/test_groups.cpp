@@ -82,7 +82,7 @@ void check_object_timing() {
     Stream s;
     s.inputs = s.outputs = 1;
     constexpr int shared = -1, derive = -2;
-    auto read = [&](int down, int up) {
+    auto read = [&](int down, int up, bool config = false, bool coefficient = false) {
         Writer w;
         auto timing = [&](int updates) {
             w.put(updates, 4);
@@ -93,7 +93,10 @@ void check_object_timing() {
         for (int i = 0; i < down; ++i) w.put(2, 2);  // inactive downmix
         w.put(0);  // no extension
         w.put(1, 7);  // no branches or matrix points, predictor reset
-        w.put(0, 2);  // no dialogue configuration
+        w.put(config);
+        w.put(0);  // new dialogue coefficients
+        if (config) w.put(1, 3);  // one dialogue object
+        if (coefficient) w.put(0);
         w.put(up >= 0);
         if (up >= 0)
             timing(up);
@@ -103,13 +106,16 @@ void check_object_timing() {
         for (int i = 0; i < updates; ++i) w.put(2, 2);  // inactive upmix
         Bits bits(w.data);
         auto events = oamd.parse(bits, s, false, matrices, mixing);
-        require(bits.pos() == w.bit && int(events.size()) == updates, "OAMD timing");
+        require(bits.pos() == w.bit && int(events.size()) == updates, "OAMD timing or dialogue data");
         if (updates == 2) require(events[1].offset == 512, "second upmix update");
     };
     s.iframe = true;
-    read(1, 1);
+    read(1, 1, true, true);
     s.iframe = false;
-    read(1, 2);
+    read(1, 2, false, true);
+    s.iframe = true;
+    read(1, 1);  // the last dialogue configuration no longer applies
+    s.iframe = false;
     read(0, 1);
     read(1, 0);
     read(0, 0);
