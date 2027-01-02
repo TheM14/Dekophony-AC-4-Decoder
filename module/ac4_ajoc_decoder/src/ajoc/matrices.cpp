@@ -16,7 +16,11 @@ void Target::project(int inputs, int outputs, int count) {
             }
         }
 }
-Mixing MatrixParser::parse(Bits& b, int inputs, int outputs, bool expand) {
+bool MatrixParser::has_disabled(Bits b) {
+    int count = b.get(3);
+    return count && b.get(count) != (1 << count) - 1;
+}
+Mixing MatrixParser::parse(Bits& b, int inputs, int outputs, bool expand, WetColumns columns) {
     Mixing m;
     m.inputs = inputs;
     m.objects = outputs;
@@ -46,8 +50,10 @@ Mixing MatrixParser::parse(Bits& b, int inputs, int outputs, bool expand) {
                 o.code = b.get(3);
                 o.coarse = b.get() != 0;
                 bool sparse = b.get() != 0;
-                for (int i = 0; i < inputs + count; ++i)
-                    o.rows[i] = (i < inputs || m.enabled[i - inputs]) && (!sparse || b.get());
+                for (int i = 0; i < inputs + count; ++i) {
+                    bool enabled = i < inputs || m.enabled[i - inputs];
+                    o.rows[i] = sparse ? enabled && b.get() : enabled || columns == WetColumns::All;
+                }
             }
     bool frequency_only = b.get() != 0;
     // A gap immediately after a two-point update selects the first point.
@@ -82,7 +88,9 @@ Mixing MatrixParser::parse(Bits& b, int inputs, int outputs, bool expand) {
                     require(v >= 0 && v <= 2 * zero, "A-JOC coefficient out of range");
                     values[j] = v;
                 }
-                if (!expand) continue;
+                // A transmitted but disabled column updates the differential
+                // reference only. It must not enter the projection or the mix.
+                if (!expand || (wet && !m.enabled[r - inputs])) continue;
                 auto& gains = wet ? point.wet[i * count + r - inputs] : point.dry[i * inputs + r];
                 for (int k = 0; k < 64; ++k) {
                     int band = tables::parameter_band[64 * obj.code + k];

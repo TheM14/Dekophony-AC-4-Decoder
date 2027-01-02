@@ -193,6 +193,49 @@ void check_headphones() {
             "forced mode precedence");
 }
 
+void check_wet_columns() {
+    Stream s;
+    s.inputs = s.outputs = 1;
+    s.fixed = s.iframe = true;
+    auto read = [&](bool sparse, int wet, bool expand) {
+        Writer w;
+        w.put(0b0010, 4);  // one disabled decorrelator
+        w.put(0b101, 3);   // one object, one point
+        w.put(0, 11);
+        w.put(7, 3);  // one fine band
+        w.put(0);
+        w.put(sparse);
+        if (sparse) w.put(1);  // only the dry column has a presence flag
+        w.put(1);              // frequency only
+        w.put(0);              // dry absolute 50
+        if (wet == 20) w.put(0);
+        if (wet == 21) w.put(0b101, 3);
+        w.put(0b011, 3);  // no dialogue, explicit timing
+        w.put(1, 4);
+        w.put(0, 8);
+        w.put(2, 2);  // inactive object
+        Oamd oamd;
+        MatrixParser matrices;
+        Mixing mixing;
+        Bits bits(w.data);
+        auto events = oamd.parse(bits, s, false, matrices, mixing, expand);
+        require(bits.pos() == w.bit && events.size() == 1 && events[0].offset == 0 &&
+                    events[0].states[0].not_active && !oamd.dialogue,
+                "disabled column shifted the upmix");
+        require(matrices.history.at(0).at(1).at(0) == (wet < 0 ? 20 : wet),
+                "disabled column predictor");
+        auto& point = mixing.points.at(0);
+        require(expand ? point.wet.at(0) == Gains{} : point.wet.empty(),
+                "disabled column entered the mix");
+    };
+    for (bool expand : {false, true}) {
+        read(true, -1, expand);
+        read(false, -1, expand);
+        read(false, 20, expand);
+        read(false, 21, expand);
+    }
+}
+
 void check_matrix_history() {
     auto update = [](MatrixParser& parser, int points) {
         Writer w;
@@ -671,6 +714,7 @@ int main() {
         check_seek();
         check_checkpoints();
         check_matrix_history();
+        check_wet_columns();
         check_object_gains();
         check_object_timing();
         check_headphones();

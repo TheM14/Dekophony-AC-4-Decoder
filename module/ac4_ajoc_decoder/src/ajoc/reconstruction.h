@@ -16,7 +16,10 @@ struct Mixing {
 struct MatrixParser {
     using Rows = std::vector<Ints>;
     std::vector<Rows> history, first;
-    Mixing parse(Bits& b, int inputs, int outputs, bool expand = true);
+    enum class WetColumns { Enabled, All };
+    static bool has_disabled(Bits b);
+    Mixing parse(Bits& b, int inputs, int outputs, bool expand = true,
+                 WetColumns columns = WetColumns::Enabled);
 };
 struct Ramp {
     Gains value{}, slope{}, target{};

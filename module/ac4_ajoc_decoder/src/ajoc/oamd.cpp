@@ -264,7 +264,38 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
         if (alternative) alternatives(b, s.inputs + s.lfe, fixed);
         if (b.get()) b.skip(8u * (b.var(3) + 1));
     }
-    mixing = matrices.parse(b, s.inputs, s.outputs, expand);
+    auto compact = [&] {
+        mixing = matrices.parse(b, s.inputs, s.outputs, expand);
+        return upmix(b, s, alternative, down);
+    };
+    if (!MatrixParser::has_disabled(b)) return compact();
+
+    // Some encoders omit disabled columns even in dense matrices. Section
+    // 6.2.5.3 instead codes all columns. Prefer the compact syntax and only
+    // retry from the original predictors if the complete suffix fails.
+    auto cursor = b;
+    auto parser = matrices;
+    auto state = *this;
+    try {
+        return compact();
+    } catch (const Status& error) {
+        try {
+            auto matrix = parser.parse(cursor, s.inputs, s.outputs, expand, MatrixParser::WetColumns::All);
+            auto events = state.upmix(cursor, s, alternative, down);
+            require(cursor.left() < 8, "unexpected data after A-JOC upmix");
+            b = cursor;
+            matrices = std::move(parser);
+            mixing = std::move(matrix);
+            *this = std::move(state);
+            return events;
+        } catch (const Status&) {
+            throw error;
+        }
+    }
+}
+
+std::vector<Event> Oamd::upmix(Bits& b, const Stream& s, bool alternative,
+                               const std::vector<Timing>* down) {
     bool cfg = b.get() != 0, keep = b.get() != 0;
     if (s.iframe || cfg) dialogue = 0;
     if (cfg) {
@@ -274,6 +305,8 @@ std::vector<Event> Oamd::parse(Bits& b, const Stream& s, bool alternative, Matri
     if (!keep)
         for (int i = 0; i < dialogue * s.inputs; ++i)
             if (b.get() && b.get(3) != 7) b.skip(1);
+    std::vector<Timing> local;
+    const auto* shared = timing ? &*timing : nullptr;
     const auto* up = shared;
     if (b.get()) {
         local = read_timing(b);
