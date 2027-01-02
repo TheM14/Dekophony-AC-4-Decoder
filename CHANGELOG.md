@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.en.md)
 
+## v1.0.5
+
+**提升命令行程序的双耳渲染速度。** 命令行用法和共享库 C ABI 保持不变。
+
+- 更新至 [Dekophony v2.3.1](https://github.com/TheM14/Dekophony/releases/tag/v2.3.1)。使用 `--binaural` 时，Rosella 的默认 Public 滤波器组减少了 QMF 分析和合成的计算量，左右耳的房间卷积复用同一份输入频谱。
+- 对象解码、空间位置插值和双耳模式切换时刻保持不变。原有耳机配置可继续使用。
+- 在上游 Rosella 双耳渲染测试中，Dekophony v2.3.1 与 v2.3.0 对所有受测真实码流的 Int24 输出均逐位一致。仅在专门构造的量化边界测试码流中测得 1 LSB 的差异。
+
 ## v1.0.4
 
 **修正 ASF 噪声填充，支持 A-SPX 包络索引越界时的局部恢复。** 命令行用法和共享库 C ABI 保持不变。

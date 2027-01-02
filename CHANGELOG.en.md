@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md)
 
+## v1.0.5
+
+**Faster binaural rendering in the standalone CLI.** CLI usage and the shared library C ABI are unchanged.
+
+- Updated to [Dekophony v2.3.1](https://github.com/TheM14/Dekophony/releases/tag/v2.3.1). With `--binaural`, Rosella's default Public filter bank uses fewer operations for QMF analysis and synthesis. Room convolution reuses the input spectrum across both ears.
+- Object decoding, position interpolation and binaural mode switch timing are unchanged. Existing headphone configurations continue to work.
+- In upstream Rosella tests, Dekophony v2.3.1 and v2.3.0 produced bit-identical Int24 binaural output for every real-world stream tested. Only streams designed to hit a quantization boundary showed a difference of 1 LSB.
+
 ## v1.0.4
 
 **Fixed ASF noise filling and added local recovery for out-of-range A-SPX envelope indices.** CLI usage and the shared library C ABI are unchanged.
