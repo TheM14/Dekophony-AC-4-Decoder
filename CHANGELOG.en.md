@@ -2,6 +2,18 @@
 
 [简体中文](CHANGELOG.md)
 
+## v1.0.3
+
+**Fixed object gain and first-frame timing issues in some A-JOC streams.** CLI usage and the shared library C ABI are unchanged.
+
+- An object that copies gain now uses the preceding object's effective gain in the same update block, including default, held and muted values.
+- A non-Mid binaural mode signalled at offset zero in the first packet applies from sample zero. Position and gain ramps keep their original timing, so changing the initial binaural mode no longer affects loudspeaker output.
+- The downmix and upmix can now carry different numbers of OAMD updates. A dependent frame with no updates preserves the current scene and ongoing ramps. Independent frames now clear stale dialogue settings that could cause decoding errors.
+- A-JOC streams with bed channels now map metadata to the correct channels, including LFE. A pure bed in standard order retains its channel labels. Mixed or reordered beds use stationary objects to preserve track order.
+- Dense reconstruction matrices can now omit or explicitly transmit coefficients for disabled decorrelation branches.
+
+Players that read `ObjectAudioFrame` directly should account for a possible nonzero `object_delay_samples` in the first frame. Add this delay when scheduling spatial commands. Binaural commands at sample zero still apply immediately. Use `frame_samples` for the actual length of the first frame, which can span several short packets.
+
 ## v1.0.2
 
 **The decoder can now build a seek index in the background during playback.** Players can enable this feature to reduce the wait for the first long seek. It is available in both the C++ module and the shared library C API and is off by default. CLI usage is unchanged.
