@@ -142,7 +142,7 @@ Channel spectrum(Bits& b, const Layout& grid, Noise* noise) {
     }
     int scale = b.get(8);
     bool first = true;
-    double previous = -1000;
+    double reference = -1000;
     for (auto& band : bands) {
         if (std::all_of(band.values.begin(), band.values.end(), [](double x) { return x == 0; }))
             continue;
@@ -163,21 +163,25 @@ Channel spectrum(Bits& b, const Layout& grid, Noise* noise) {
             band.power += x * x;
         }
         band.power /= double(band.values.size());
-        if (first) previous = 1.44269504 * std::log(band.power);
+        if (first) reference = 1.44269504 * std::log(band.power);
         first = false;
     }
-    if (b.get())
+    if (b.get()) {
+        int steps = 0;
         for (auto& band : bands) {
             if (band.power) {
-                if (noise) previous = 1.44269504 * std::log(band.power);
+                steps = 0;
+                if (noise) reference = 1.44269504 * std::log(band.power);
                 continue;
             }
             int index = huffman<tables::asf>(b, 12);
             if (!index || !noise) continue;
-            previous += index - 17;
-            double amp = std::exp2(.5 * previous);
+            steps += index - 17;
+            // Limit only this band's relative level. Keep the full DPCM history.
+            double amp = std::exp2(.5 * (reference + std::clamp(steps, -64, 56)));
             for (auto& x : band.values) x = amp * noise->next();
         }
+    }
     if (!noise) return {};
     Channel result;
     int next = 0;

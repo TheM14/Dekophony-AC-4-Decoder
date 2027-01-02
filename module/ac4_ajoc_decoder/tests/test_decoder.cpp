@@ -95,6 +95,31 @@ void check_noise_sequence() {
     }
 }
 
+void check_noise_level() {
+    auto check = [](const Ints& codes, const Ints& steps) {
+        auto frame = noise_frame(1, codes);
+        const auto& spectrum = frame.channels[1][0].spectrum;
+        int draw = 4;  // LFE
+        for (size_t i = 0; i < codes.size(); ++i) {
+            for (int k = tables::sfb2048[i]; k < tables::sfb2048[i + 1]; ++k) {
+                double expected = codes[i] < 0 ? 1. : 0.;
+                if (codes[i] > 0) expected = noise_at(1, draw++) * std::exp2(.5 * steps.at(i));
+                require(spectrum[k] == expected, "noise fill gain or differential history");
+            }
+        }
+    };
+    // Accumulate to +64, skip one band and return via +56 and +48.
+    // The first nonempty band supplies the initial reference and resets the sum.
+    Ints codes(16, 21), steps;
+    for (int i = 1; i <= 14; ++i) steps.push_back(4 * i);
+    codes.insert(codes.end(), {0, 9, 9, -1, 17});
+    steps.insert(steps.end(), {56, 56, 0, 56, 48, 0, 0});
+    check(codes, steps);
+    // Reach -80. It takes five +4 steps to rise above the floor again.
+    check({-1, 1, 1, 1, 1, 1, 21, 21, 21, 21, 21},
+          {0, -16, -32, -48, -64, -64, -64, -64, -64, -64, -60});
+}
+
 void check_spx_workspace() {
     SpxWorkspace work;
     Slot residue;
@@ -222,6 +247,7 @@ int main(int argc, char** argv) {
     try {
         check_kaiser();
         check_noise_sequence();
+        check_noise_level();
         check_spx_workspace();
         for (int remaining = 0; remaining <= 13; ++remaining)
             for (bool snap : {false, true})
