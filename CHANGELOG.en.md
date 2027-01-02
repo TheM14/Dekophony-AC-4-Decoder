@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md)
 
+## v1.0.4
+
+**Fixed ASF noise filling and added local recovery for out-of-range A-SPX envelope indices.** CLI usage and the shared library C ABI are unchanged.
+
+- Corrected how the noise generator advances on each draw and when its counter wraps every 255 draws. Within each substream, the LFE and full-band channels draw from the same sequence in bitstream order.
+- Noise filling uses the mean power of a nonzero band as its reference. The decoder limits the relative step count to −64 through 56 only when computing the current band's amplitude. Subsequent bands retain the full accumulated difference.
+- If an accumulated A-SPX signal or noise index falls outside its range, the decoder skips high-frequency extension only for the affected interval and preserves the core spectrum. For a coupled pair, this applies to both channels. Other independent channels and A-JOC groups are unaffected.
+- The decoder tracks signal and noise references separately. A valid frequency-differential envelope restores the corresponding reference, even within the same frame.
+
 ## v1.0.3
 
 **Fixed object gain and first-frame timing issues in some A-JOC streams.** CLI usage and the shared library C ABI are unchanged.
