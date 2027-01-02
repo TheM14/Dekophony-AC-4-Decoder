@@ -23,6 +23,7 @@ private:
     };
     std::map<int64_t, std::vector<Change>> commands_;
     std::vector<Motion> tracks_;
+    std::map<size_t, std::vector<std::optional<audio::BinauralMode>>> preroll_modes_;
     std::vector<std::optional<audio::BinauralMode>> delivered_modes_;
     int64_t base_ = 0, received_ = 0, delivered_ = 0, next_frame_ = 0;
     Planes pcm_;

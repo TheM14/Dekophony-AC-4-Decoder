@@ -131,6 +131,131 @@ void check_binaural_clock(int64_t start) {
     if (start) expected = {{0, Mode::Off}, {3649 - start, Mode::Far}};
     require(commands == expected, "discrete binaural clock, pre-roll and edit cut");
 }
+void check_preroll(bool keep_delay, int64_t start) {
+    using Mode = dekophony::audio::BinauralMode;
+    for (auto mode : {Mode::Mid, Mode::Near}) {
+        auto p = programme(13, 2048);
+        p.options.retain_signal_delay = keep_delay;
+        Stream other;
+        other.inputs = other.outputs = 1;
+        p.paths.emplace_back(other, p.clock);
+        p.objects = 2;
+        Timeline timeline;
+        timeline.start = start;
+        Event a, b;
+        a.states.resize(1);
+        a.states[0].binaural_mode = mode;
+        a.states[0].qx = 31234;
+        a.states[0].gain_q = 1024;
+        a.distribute = true;
+        a.trim.emplace();
+        a.duration = 512;
+        // The second path interrupts the first ramp. A synthetic starting
+        // position would change the interpolated state at this breakpoint.
+        b.states.resize(1);
+        b.states[0].binaural_mode = Mode::Far;
+        b.offset = 31;
+        for (int i = 0; i < 2; ++i) {
+            Packet packet;
+            packet.pcm = Planes(3, Reals(2048));
+            if (!i) packet.metadata = {{a}, {b}};
+            ++p.frames;
+            timeline.accept(p, std::move(packet));
+        }
+        timeline.finish(p, Planes(3, Reals(p.trim())));
+        int64_t origin = (keep_delay ? 2337 : 1601) - start;
+        std::vector<int64_t> times;
+        for (auto& frame : timeline.output) {
+            require(frame.valid(), "invalid pre-roll frame");
+            if (!frame.metadata) continue;
+            auto& scene = *frame.metadata;
+            auto coded = frame.pts_samples + scene.blocks[0].block_offset_samples;
+            auto time = int64_t(coded) + frame.object_delay_samples;
+            times.push_back(time);
+            auto& left = scene.objects[0].blocks[0].render;
+            auto& right = scene.objects[1].blocks[0].render;
+            if (time == origin)
+                require(left.binaural_mode == mode && !right.binaural_mode &&
+                            coded == (mode == Mode::Mid ? origin : 0),
+                        "initial headphone command time");
+            require(!left.not_active && left.qx == 31234 && left.gain_q == 1024 && scene.has_trim &&
+                        scene.program.b_bed_chan_distribute && right.not_active == (time == origin),
+                    "headphone mode changed ordinary scene or ramp");
+        }
+        std::vector<int64_t> expected{origin, origin + 31};
+        require(times == expected, "pre-roll changed the ordinary command clock");
+    }
+}
+void check_lfe_preroll(int ramp) {
+    using Mode = dekophony::audio::BinauralMode;
+    for (auto mode : {Mode::Mid, Mode::Near, Mode::Off}) {
+        auto p = programme(13, 2048);
+        Stream other;
+        other.inputs = other.outputs = 2;
+        other.lfe = p.lfe = true;
+        p.paths.emplace_back(other, p.clock);
+        p.objects = 3;
+        Event a, b;
+        a.duration = b.duration = ramp;
+        a.states.resize(1);
+        a.states[0].binaural_mode = mode == Mode::Off ? Mode::Far : Mode::Mid;
+        b.states.resize(3);
+        b.states[0].gain_q = 1024;
+        b.states[1].binaural_mode = mode;
+        b.states[2].binaural_mode = Mode::Mid;
+        Timeline timeline;
+        ++p.frames;
+        timeline.accept(p, {Planes(4, Reals(2048)), {{a}, {b}}});
+        timeline.finish(p, Planes(4, Reals(p.trim())));
+        require(timeline.output.size() == 1, "unexpected pre-roll target");
+        const auto& frame = timeline.output.front();
+        require(frame.valid() && frame.metadata, "missing LFE scene");
+        const auto& scene = *frame.metadata;
+        auto& block = scene.blocks[0];
+        auto state = [&](int i) { return scene.objects[i].blocks[0].render; };
+        require(block.block_offset_samples + frame.object_delay_samples == 1601 &&
+                    frame.object_delay_samples == (mode == Mode::Mid ? 0 : 1601) &&
+                    block.ramp_duration_samples == uint32_t(ramp) && !state(0).binaural_mode &&
+                    state(0).gain_q == 1024 && !state(1).not_active && !state(2).not_active &&
+                    !state(3).not_active && state(2).binaural_mode == mode &&
+                    state(3).binaural_mode == Mode::Mid,
+                "first synchronous command changed");
+    }
+}
+void check_short_preroll() {
+    using Mode = dekophony::audio::BinauralMode;
+    for (int end : {400, 2048}) {
+        auto p = programme(10, 512);
+        Timeline timeline;
+        timeline.end = end;
+        Event event;
+        event.states.resize(1);
+        event.states[0].binaural_mode = Mode::Far;
+        for (int j = 0; j < 4; ++j) {
+            ++p.frames;
+            Packet packet;
+            packet.pcm = Planes(2, Reals(512, 1.));
+            if (!j) packet.metadata = {{event}};
+            timeline.accept(p, std::move(packet));
+        }
+        timeline.finish(p, Planes(2, Reals(p.trim(), 1.)));
+        require(!timeline.output.empty(), "missing short programme");
+        auto& frame = timeline.output.front();
+        auto& state = frame.metadata->objects[0].blocks[0].render;
+        require(state.binaural_mode == Mode::Far && state.not_active == (end == 400) &&
+                    !frame.metadata->blocks[0].block_offset_samples &&
+                    frame.object_delay_samples == (end == 400 ? 0 : p.origin()),
+                "short pre-roll mode or timing");
+        int samples = 0;
+        for (auto& f : timeline.output) {
+            require(f.valid() && f.pts_samples == samples &&
+                        std::all_of(f.pcm_planar.begin(), f.pcm_planar.end(), [](float v) { return v == 1; }),
+                    "short packet continuity");
+            samples += f.frame_samples;
+        }
+        require(samples == end, "short programme length");
+    }
+}
 void check_nonfinite() {
     auto p = programme(13, 2048);
     p.options.retain_signal_delay = true;
@@ -192,6 +317,11 @@ int main() {
         check_edit();
         check_binaural_clock(0);
         check_binaural_clock(2048);
+        check_preroll(false, 0);
+        check_preroll(true, 123);
+        check_lfe_preroll(0);
+        check_lfe_preroll(512);
+        check_short_preroll();
         check_nonfinite();
     } catch (const dekophony::Status& e) {
         std::cerr << e.message() << '\n';

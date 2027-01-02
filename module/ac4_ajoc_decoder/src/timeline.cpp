@@ -89,14 +89,17 @@ void Timeline::accept(const Pipeline& decoder, Packet packet) {
         for (auto& event : packet.metadata[i]) {
             // The intra-frame offset and ramp are already on the delivery grid.
             int64_t time = origin + event.offset;
-            // A non-default mode coded at programme zero covers the transform
-            // pre-roll too. An MP4 edit usually removes this interval entirely.
-            if (decoder.frames == 1 && !event.offset && start < time &&
-                std::any_of(event.states.begin(), event.states.end(), [](const auto& state) {
-                    return state.binaural_mode && state.binaural_mode != BinauralMode::Mid;
-                })) {
-                auto& initial = commands_[start].emplace_back(i, event);
-                initial.event.duration = 0;
+            // A mode at programme zero also covers transform pre-roll. Do
+            // not insert another spatial target or start a gain ramp here.
+            if (decoder.frames == 1 && !event.offset && start < time) {
+                bool initial = std::any_of(event.states.begin(), event.states.end(), [](const auto& s) {
+                    return s.binaural_mode && s.binaural_mode != BinauralMode::Mid;
+                });
+                if (initial) {
+                    auto& modes = preroll_modes_[i];
+                    modes.clear();
+                    for (const auto& state : event.states) modes.push_back(state.binaural_mode);
+                }
             }
             commands_[time].push_back({i, std::move(event)});
         }
@@ -118,14 +121,24 @@ void Timeline::append(const Pipeline& decoder, const Planes& data, bool last) {
     received_ += data[0].size();
     int64_t available = received_ - decoder.trim();
     while (next_frame_ < decoder.frames) {
-        int64_t stop = (next_frame_ + 1) * n;
+        auto next = next_frame_ + 1;
+        if (!preroll_modes_.empty()) {
+            // A frame carrying the initial mode must reach its first spatial
+            // target. Short packets and retained signal delay can cross it.
+            const auto origin = commands_.begin()->first;
+            while (next < decoder.frames && clock.sample(next * n) <= origin &&
+                   clock.sample(next * n) < end)
+                ++next;
+            if (!last && clock.sample(next * n) <= origin && clock.sample(next * n) < end) break;
+        }
+        int64_t stop = next * n;
         if (stop + (convert && !last ? 10 : 0) > available) break;
         auto right = std::min(end, clock.sample(stop));
         if (right > start + delivered_) emit(decoder, right);
         auto erase = std::max<int64_t>(0, stop - (convert ? 10 : 0) - base_);
         for (auto& plane : pcm_) plane.erase(plane.begin(), plane.begin() + erase);
         base_ += erase;
-        ++next_frame_;
+        next_frame_ = next;
         // Consume pre-roll state without retaining the hidden programme.
         while (!commands_.empty() && commands_.begin()->first < std::min(start, clock.sample(stop))) {
             auto it = commands_.begin();
@@ -171,9 +184,16 @@ Scene Timeline::scene(const Pipeline& decoder, int64_t tick, int duration) {
         auto ev = tracks_[i].at(tick);
         if (ev.states.empty()) {
             ev.states.resize(path.outputs + path.lfe);
-            for (auto& x : ev.states) {
+            auto modes = preroll_modes_.find(i);
+            for (size_t j = 0; j < ev.states.size(); ++j) {
+                // The shared speaker renderer passes LFE at unity until
+                // the first spatial target. Preserve that pre-roll feed.
+                if (!preroll_modes_.empty() && path.lfe && !j) continue;
+                auto& x = ev.states[j];
                 x.not_active = true;
                 x.gain_q = 0;
+                if (modes != preroll_modes_.end() && modes->second[j] != BinauralMode::Mid)
+                    x.binaural_mode = modes->second[j];
             }
         }
         program.b_bed_chan_distribute |= ev.distribute;
@@ -208,6 +228,12 @@ void Timeline::emit(const Pipeline& decoder, int64_t until) {
     int64_t pos = start + delivered_;
     bool convert = decoder.clock.index == 1 || decoder.clock.index == 4;
     std::vector<std::pair<int64_t, Scene>> updates;
+    const bool initial = !preroll_modes_.empty();
+    if (initial && commands_.begin()->first >= until) {
+        // The whole presentation ends in pre-roll. Send modes only.
+        updates.emplace_back(pos, scene(decoder, pos, 0));
+    }
+    preroll_modes_.clear();
     // Each path has its own clock. Split crossing ramps at the union of
     // their breakpoints so the single BlockTiming in Scene applies to all.
     bool inherited = !delivered_ && std::any_of(tracks_.begin(), tracks_.end(),
@@ -272,7 +298,12 @@ void Timeline::emit(const Pipeline& decoder, int64_t until) {
         frame.object_count = decoder.objects;
         if (index < updates.size()) {
             auto& [time, s] = updates[index++];
-            s.blocks[0].block_offset_samples = uint32_t(time - pos);
+            // In the shared frame contract a command coded at zero sets
+            // headphone modes immediately. Spatial targets use the delay.
+            if (initial && !delivered_)
+                frame.object_delay_samples = uint32_t(time - pos);
+            else
+                s.blocks[0].block_offset_samples = uint32_t(time - pos);
             frame.metadata = std::move(s);
         }
         frame.pcm_planar.resize(pcm_.size() * frame.frame_samples);

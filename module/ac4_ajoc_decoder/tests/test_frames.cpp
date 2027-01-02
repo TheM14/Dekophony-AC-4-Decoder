@@ -35,7 +35,7 @@ struct Reference {
         if (!frame.metadata) return;
         auto& scene = *frame.metadata;
         auto& block = scene.blocks.front();
-        auto pos = int64_t(frame.pts_samples) + block.block_offset_samples;
+        auto pos = int64_t(frame.pts_samples) + block.block_offset_samples + frame.object_delay_samples;
         for (size_t j = 0; j < channels; ++j) {
             int64_t time;
             size_t index;
@@ -105,7 +105,11 @@ void test(const fs::path& path, const char* refs) {
         check(decoder.read(frame, eof));
         if (eof) break;
         require(frame.valid() && frame.pts_samples == pts && frame.object_count == info.object_count &&
-                    !frame.outer_offset && !frame.object_delay_samples,
+                    !frame.outer_offset &&
+                    (!frame.object_delay_samples ||
+                     (!pts && frame.metadata && !frame.metadata->blocks[0].block_offset_samples &&
+                      int64_t(frame.object_delay_samples) == info.metadata_origin &&
+                      frame.object_delay_samples < frame.frame_samples)),
                 "invalid frame");
         if (frame.metadata) {
             auto& scene = *frame.metadata;
@@ -131,6 +135,7 @@ void test(const fs::path& path, const char* refs) {
             audio::ObjectAudioFrame next;
             check(stream.pull(next));
             require(next.pts_samples == pts && next.pcm_planar == frame.pcm_planar &&
+                        next.object_delay_samples == frame.object_delay_samples &&
                         bool(frame.metadata) == bool(next.metadata),
                     "packet/file mismatch");
         }
