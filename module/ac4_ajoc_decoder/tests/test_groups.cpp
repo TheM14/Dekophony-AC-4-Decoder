@@ -1,5 +1,6 @@
 #include "dekophony/ac4_ajoc_decoder.h"
 #include "timeline.h"
+#include "bit_writer.h"
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -8,19 +9,8 @@
 
 using namespace dekophony::ac4;
 using namespace dekophony::ac4::detail;
+using dekophony::ac4::test::Writer;
 namespace {
-struct Writer {
-    std::vector<uint8_t> data;
-    unsigned bit = 0;
-    void put(int x, int width = 1) {
-        for (int i = width - 1; i >= 0; --i) {
-            if (!(bit % 8)) data.push_back(0);
-            data.back() |= uint8_t(((x >> i) & 1) << (7 - bit % 8));
-            ++bit;
-        }
-    }
-};
-
 void check_object_gains() {
     Oamd oamd;
     MatrixParser matrices;

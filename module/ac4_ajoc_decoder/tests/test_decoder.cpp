@@ -1,3 +1,4 @@
+#include "bit_writer.h"
 #include "core/aspx.h"
 #include "core/asf_tables.h"
 #include "core/aspx_tables.h"
@@ -10,6 +11,7 @@
 #include <iostream>
 #include <map>
 using namespace dekophony::ac4::detail;
+using dekophony::ac4::test::Writer;
 
 namespace {
 void check_kaiser() {
@@ -24,6 +26,73 @@ void check_kaiser() {
                 "normalized Kaiser window");
     }
 #endif
+}
+
+// Evaluate the reset addresses at draw n without stepping the generator.
+double noise_at(int sequence, int n) {
+    int64_t pos = 255 * (sequence % 256) + n;
+    auto a = pos % 255, b = pos / 255;
+    auto current = a * (a + 1) / 2 + 32386 * b;
+    auto state = ((a + 1) * (a + 2 + 2 * b) + 255 * b * (255 + b)) / 2;
+    return tables::snf[current % 256] + tables::snf[state % 256];
+}
+
+CoreFrame noise_frame(int sequence, const Ints& codes) {
+    Writer w;
+    auto spectrum = [&](const Ints& bands) {
+        // One section per band. A negative code selects a unit-power reference.
+        for (int code : bands) w.put((code < 0) << 5, 9);
+        int references = 0;
+        for (size_t i = 0; i < bands.size(); ++i) {
+            if (bands[i] >= 0) continue;
+            ++references;
+            for (int k = tables::sfb2048[i]; k < tables::sfb2048[i + 1]; k += 4)
+                w.symbol(tables::ASF_HCB_1, 80);  // four +1 coefficients
+        }
+        w.put(100, 8);
+        for (int i = 1; i < references; ++i) w.symbol(tables::ASF_HCB_SCALEFAC, 60);
+        w.put(1);
+        for (int code : bands)
+            if (code >= 0) w.symbol(tables::ASF_HCB_SNF, code);
+    };
+    w.put(0, 2);
+    w.put(2, 3);
+    spectrum({-1, 17});  // four draws in the LFE before the stereo pair
+    w.put(3, 2);         // shared long window
+    w.put(int(codes.size()), 6);
+    w.put(0, 2);  // no stereo prediction
+    spectrum(codes);
+    spectrum(codes);
+    Stream stream;
+    stream.inputs = 2;
+    stream.lfe = true;
+    Toc toc;
+    toc.sequence = sequence;
+    Config config;
+    Bits b(w.data), scan(w.data);
+    auto frame = decode_core(b, toc, stream, config);
+    decode_core(scan, toc, stream, config, false);
+    require(scan.pos() == w.bit && b.pos() == w.bit, "noise fill scan length");
+    return frame;
+}
+
+void check_noise_sequence() {
+    Ints codes(32, 17);
+    codes[0] = -1;
+    codes[2] = 0;
+    for (int seed : {0, 1, 255, 256, 1020}) {
+        auto frame = noise_frame(seed, codes);
+        int draw = 0;
+        for (int k = 4; k < 8; ++k)
+            require(frame.channels[0][0].spectrum[k] == noise_at(seed, draw++), "LFE noise fill");
+        for (int ch : {1, 2}) {
+            const auto& spectrum = frame.channels[ch][0].spectrum;
+            for (int k = 4; k < tables::sfb2048[32]; ++k) {
+                double expected = k >= 8 && k < 12 ? 0. : noise_at(seed, draw++);
+                require(spectrum[k] == expected, "noise fill sequence or channel order");
+            }
+        }
+    }
 }
 
 void check_spx_workspace() {
@@ -152,6 +221,7 @@ void check_prefixes() {
 int main(int argc, char** argv) {
     try {
         check_kaiser();
+        check_noise_sequence();
         check_spx_workspace();
         for (int remaining = 0; remaining <= 13; ++remaining)
             for (bool snap : {false, true})

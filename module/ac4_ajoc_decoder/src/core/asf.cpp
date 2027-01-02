@@ -9,12 +9,14 @@ struct Noise {
         : b(sequence & 255), current((b * 32386) & 255), state((1 + b + 255 * b * (255 + b) / 2) & 255) {}
     double next() {
         double v = tables::snf[current] + tables::snf[state];
+        // Advance the extra table position at each 255-draw boundary.
         if (++a == 255) {
+            ++current;
             a = 0;
             b = (b + 1) & 255;
         }
         current = (current + a) & 255;
-        state = (state + a + b) & 255;
+        state = (state + a + b + 1) & 255;
         return v;
     }
 };
