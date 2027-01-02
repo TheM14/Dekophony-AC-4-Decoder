@@ -113,7 +113,20 @@ C_k=\mathop{\mathrm{sgn}}(q_k)|q_k|^{4/3}\thinspace 2^{(s-100)/4},
 \qquad E=\frac{1}{|\mathcal B|}\sum_{k\in\mathcal B} C_k^2 .
 $$
 
-For example, $q_k=-8$ and $s=104$ give $C_k=-32$. With noise filling enabled, a nonzero band updates the reference to $1.44269504\ln E$. A zero symbol from book 12 leaves an empty band silent. Otherwise the symbol minus 17 is added to the reference. Call the result $e$. The frame sequence counter seeds the noise generator. Its samples are multiplied by $2^{e/2}$.
+For example, $q_k=-8$ and $s=104$ give $C_k=-32$. With noise filling enabled, each nonzero band sets the reference to $r=1.44269504\ln E$ and resets the step count $d$ to zero. Leading empty bands use the first nonzero band's reference. A zero symbol $i$ from book 12 leaves an empty band silent and advances neither the count nor the generator. Otherwise set $d\gets d+i-17$ and scale the noise in this band by the factor below. The next band inherits the unclipped value of $d$.
+
+$$
+A=2^{(r+\min(56,\max(-64,d)))/2}.
+$$
+
+Each A-JOC substream initializes its own noise sequence per frame. The LFE, if present, draws first. The other channels continue in bitstream order. Let $f$ be the low eight bits of the frame sequence counter and $n$ the zero-based draw number. Write $255f+n$ as $255b+a$ with $0\le a<255$. Before reduction the two table addresses are
+
+$$
+u=\frac{a(a+1)}{2}+32386b,\qquad
+v=\frac{(a+1)(a+2+2b)+255b(255+b)}{2}.
+$$
+
+Reduce both addresses modulo 256 and add the two table entries. The recurrence advances $a,b$ first, then adds $a$ to $u$ and $a+b+1$ to $v$. When $a$ wraps to zero, $u$ advances by one extra entry. This reaches the next starting address every 255 draws.
 
 Joint coding processes channel pairs in the signalled order. Each operation uses the old values $u,v$ and $a=0.1\alpha$ to form $(1+a)u+v$ and $(1-a)u-v$ simultaneously. A channel can participate in later operations, so the order matters.
 
@@ -195,6 +208,18 @@ Zero-fill the remaining $64-M$ bands. Each slot still holds a 64-element complex
 $$
 E_L=\frac{2Ep}{1+p},\qquad E_R=\frac{2E}{1+p}.
 $$
+
+The parser doubles balance codes before accumulating differences across frequency or time. It checks each reconstructed index before dequantization. Both endpoints are inclusive.
+
+| Envelope | Level index | Balance index |
+|---|---|---|
+| Signal, 1.5 dB | −24 to 70 | −24 to 48 |
+| Signal, 3 dB | −12 to 35 | −12 to 24 |
+| Noise | 0 to 29 | 0 to 24 |
+
+If any band falls outside its range, the parser finishes reading the envelope and invalidates the corresponding reference. Signal and noise have separate references. Time-differential (DT) envelopes that depend on a lost reference remain unavailable until a valid frequency-differential (DF) envelope restores it, even within the same frame. Syntax errors such as truncated input still fail decoding.
+
+If either envelope required for a slot is unavailable, the slot retains the core spectrum and both the noise and sine sequences advance as usual. A noise envelope can span several signal envelopes and extend into the next frame. For a coupled pair, loss of either level or balance affects the corresponding interval on both channels. Other independent channels and A-JOC groups continue normally.
 
 The [high-band generator](../src/core/aspx.cpp) first applies low-band companding over the selected slots. Write $B_k=-\exp[\mathrm i\pi(k+1/2)/128]$, $z_k=B_kQ_k$, $a_k=|\Re z_k|$ and $b_k=|\Im z_k|$. With $K$ bands below the crossover, the level estimate is
 
@@ -526,9 +551,10 @@ $$
 
 | Test | Checks |
 |---|---|
-| [Codebooks and signal processing](../tests/test_decoder.cpp) | Huffman leaves and bit offsets, single-line IMDCT, QMF impulse, projection, block and slot mixing, steady-state DC gain of seven branches and A-SPX tails |
+| [Codebooks and signal processing](../tests/test_decoder.cpp) | Huffman leaves and bit offsets, noise fill addresses and relative levels, single-line IMDCT, QMF impulse, projection, block and slot mixing, steady-state DC gain of seven branches and A-SPX tails |
+| [A-SPX envelopes](../tests/test_aspx.cpp) | Accumulated index limits, recovery across multiple envelopes, balance transitions, generator phase, deferred slots and truncated input |
 | [Filter bank](../tests/test_filterbank.cpp) | Analysis at 8, 16, 32, 48 and 64 bands, multi-line IMDCT, synthesis gain changes and ten-row history wrap. Error against direct sums below $10^{-11}$ |
-| [Groups](../tests/test_groups.cpp) | Payload reordering, path isolation, gain reuse and mute, asynchronous commands, common and per-object modes, LFE, rejection of duplicate references and channel-based input |
+| [Groups](../tests/test_groups.cpp) | Payload reordering, isolation and recovery after out-of-range A-SPX indices, gain reuse and mute, asynchronous commands, common and per-object modes, LFE, rejection of duplicate references and channel-based input |
 | [Clocks](../tests/test_timeline.cpp) | All 14 rate indices, two impulses across a packet boundary, 25/24 phase, position ramps and binaural changes across edits |
 | [Internal PCM](../tests/test_pcm.cpp) | Error below $10^{-7}$ against a float64 reference at the same rate |
 | [Object frames](../tests/test_frames.cpp) | Delivered PCM error below $10^{-6}$, position, size and gain within half a quantization step, exact integer sample times and object indices |
